@@ -1,12 +1,18 @@
 import { Image, Text, View } from "nsh";
+import { Button, Tooltip } from "nsh/base";
 import { titleBar } from "nsh/desktop";
 import appIcon from "../../assets/icon.png";
 import { t } from "../i18n";
 import {
   activeRoute,
   closeVideo,
+  SIDEBAR_WIDTH,
   showToast,
+  sidebarMounted,
+  sidebarProgress,
+  sidebarRenderedWidth,
   switchLibraryFolder,
+  toggleSidebar,
   videos,
 } from "../store";
 import { palette } from "../theme";
@@ -106,25 +112,77 @@ export function Sidebar() {
   return (
     <View
       style={{
-        width: 210,
+        width: sidebarRenderedWidth(),
         flexShrink: 0,
+        overflow: "hidden",
         backgroundColor: palette.sidebarBg,
         borderRightColor: palette.sidebarBorder,
-        borderRightWidth: 1,
-        paddingLeft: 10,
-        paddingRight: 10,
-        paddingBottom: 12,
-        justifyContent: "space-between",
+        borderRightWidth: sidebarRenderedWidth() > 0.5 ? 1 : 0,
+        pointerEvents: sidebarProgress() > 0.05 ? "auto" : "none",
       }}
     >
+      <View
+        style={{
+          width: SIDEBAR_WIDTH,
+          flex: 1,
+          paddingLeft: 10,
+          paddingRight: 10,
+          paddingBottom: 12,
+          justifyContent: "space-between",
+          opacity: Math.min(1, sidebarProgress() * 1.15),
+          transform: [
+            {
+              translateX: (1 - sidebarProgress()) * -16,
+            },
+          ],
+        }}
+      >
       {/* Top draggable area + Library switcher + Nav groups */}
       <View>
         <View
           desktop={{ windowDrag: true }}
           style={{
             height: topInset(),
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "flex-end",
           }}
-        />
+        >
+          <Button
+            testID="sidebar-collapse-btn"
+            desktop={{ windowDrag: false }}
+            tooltip={
+              <Tooltip
+                placement="bottom"
+                class="transition-opacity duration-150"
+                startingClass="opacity-0"
+                endingClass="opacity-0"
+                style={{
+                  backgroundColor: "#1E201D",
+                  borderColor: "#3A3D37",
+                  borderWidth: 1,
+                  borderRadius: 6,
+                  paddingLeft: 8,
+                  paddingRight: 8,
+                  paddingTop: 4,
+                  paddingBottom: 4,
+                }}
+              >
+                <Text style={{ color: palette.textSecondary, fontSize: 11.5 }}>
+                  {t("sidebar.hide")}
+                </Text>
+              </Tooltip>
+            }
+            onPress={toggleSidebar}
+            style={{
+              padding: 5,
+              borderRadius: 6,
+              backgroundColor: "transparent",
+            }}
+          >
+            <Icon name="panel-left" size={14} color={palette.textMuted} />
+          </Button>
+        </View>
 
         {/* Library Switcher */}
         <View
@@ -247,6 +305,7 @@ export function Sidebar() {
             {t("sidebar.feedbackSub")}
           </Text>
         </View>
+      </View>
       </View>
     </View>
   );

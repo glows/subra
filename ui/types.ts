@@ -86,6 +86,7 @@ export interface SubraSettings {
   autoCheckUpdates: boolean;
   appVersion: string;
   fullscreenOnOpen: boolean;
+  subtitleFontSize: number;
   networkProxy: string;
 
   // Speech Recognition
@@ -242,6 +243,7 @@ export const DEFAULT_SETTINGS: SubraSettings = {
   autoCheckUpdates: true,
   appVersion: "1.1.0",
   fullscreenOnOpen: false,
+  subtitleFontSize: 15,
   networkProxy: "",
 
   selectedWhisperModel: "large-v3-turbo-compressed",

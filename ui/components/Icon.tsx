@@ -11,7 +11,10 @@ import film from "../../assets/icons/film.svg";
 import folder from "../../assets/icons/folder.svg";
 import languages from "../../assets/icons/languages.svg";
 import mail from "../../assets/icons/mail.svg";
+import maximize from "../../assets/icons/maximize.svg";
+import minimize from "../../assets/icons/minimize.svg";
 import moreHorizontal from "../../assets/icons/more-horizontal.svg";
+import panelLeft from "../../assets/icons/panel-left.svg";
 import panelRight from "../../assets/icons/panel-right.svg";
 import pause from "../../assets/icons/pause.svg";
 import play from "../../assets/icons/play.svg";
@@ -38,7 +41,10 @@ const ICONS = {
   folder,
   languages,
   mail,
+  maximize,
+  minimize,
   "more-horizontal": moreHorizontal,
+  "panel-left": panelLeft,
   "panel-right": panelRight,
   pause,
   play,

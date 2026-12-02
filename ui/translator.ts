@@ -40,41 +40,132 @@ export function resolveActiveProvider(
   return cfg.providers.find((p) => p.enabled) ?? null;
 }
 
-function parseTranslatedLines(raw: string, expectedCount: number): string[] {
-  const trimmed = raw.trim();
-  // Strip optional markdown code fences
-  const cleaned = trimmed
+function extractJsonCandidate(input: string): string {
+  const objStart = input.indexOf("{");
+  const objEnd = input.lastIndexOf("}");
+  const arrStart = input.indexOf("[");
+  const arrEnd = input.lastIndexOf("]");
+
+  const hasObj = objStart !== -1 && objEnd > objStart;
+  const hasArr = arrStart !== -1 && arrEnd > arrStart;
+
+  if (hasObj && hasArr) {
+    return objStart < arrStart
+      ? input.slice(objStart, objEnd + 1)
+      : input.slice(arrStart, arrEnd + 1);
+  }
+  if (hasObj) return input.slice(objStart, objEnd + 1);
+  if (hasArr) return input.slice(arrStart, arrEnd + 1);
+  return input;
+}
+
+function cleanTranslationText(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (value === null || value === undefined) return "";
+  return String(value).trim();
+}
+
+function parseTranslatedBatch(raw: string, expectedCount: number): (string | null)[] {
+  const result: (string | null)[] = Array.from({ length: expectedCount }, () => null);
+  const withoutThink = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  const cleaned = withoutThink
     .replace(/^```(?:json)?\s*/i, "")
     .replace(/\s*```$/i, "")
     .trim();
 
-  // Try JSON array first
-  try {
-    const parsed = JSON.parse(cleaned);
-    if (Array.isArray(parsed)) {
-      return parsed.map((item) =>
-        typeof item === "string" ? item.trim() : String(item ?? "").trim(),
-      );
+  if (!cleaned) return result;
+
+  const tryParse = (text: string): unknown => {
+    try {
+      return JSON.parse(text);
+    } catch {
+      return undefined;
     }
-    if (parsed && Array.isArray(parsed.translations)) {
-      return parsed.translations.map((item: unknown) =>
-        typeof item === "string" ? item.trim() : String(item ?? "").trim(),
-      );
+  };
+
+  let parsed = tryParse(cleaned);
+  if (parsed === undefined) {
+    const candidate = extractJsonCandidate(cleaned);
+    if (candidate !== cleaned) {
+      parsed = tryParse(candidate);
     }
-  } catch {
-    // Fall back to line-based parsing
   }
 
+  // Shape 1: Array of strings or indexed objects
+  const fillFromArray = (arr: unknown[]) => {
+    if (arr.length === 0) return;
+    // Check if items are indexed objects like { i: 0, t: "..." } or { id/index, translation/text }
+    if (arr.every((item) => item && typeof item === "object" && !Array.isArray(item))) {
+      let matchedAny = false;
+      for (const item of arr as Array<Record<string, unknown>>) {
+        const rawIdx = item.i ?? item.index ?? item.id;
+        const idx = typeof rawIdx === "number" ? rawIdx : Number(rawIdx);
+        const text = cleanTranslationText(
+          item.t ?? item.translation ?? item.text ?? item.value,
+        );
+        if (Number.isInteger(idx) && idx >= 0 && idx < expectedCount && text) {
+          result[idx] = text;
+          matchedAny = true;
+        }
+      }
+      if (matchedAny) return;
+    }
+
+    // Plain array of strings: require exact length match (or single-line) to avoid shifting subtitles
+    if (arr.length === expectedCount || expectedCount === 1) {
+      for (let i = 0; i < expectedCount && i < arr.length; i++) {
+        const text = cleanTranslationText(arr[i]);
+        if (text) result[i] = text;
+      }
+    }
+  };
+
+  if (Array.isArray(parsed)) {
+    fillFromArray(parsed);
+    return result;
+  }
+
+  if (parsed && typeof parsed === "object") {
+    const obj = parsed as Record<string, unknown>;
+    if (Array.isArray(obj.translations)) {
+      fillFromArray(obj.translations);
+      return result;
+    }
+
+    // Shape 2: Indexed object {"0": "...", "1": "..."} (also tolerate 1-based {"1": "..."})
+    const hasZeroKey = Object.prototype.hasOwnProperty.call(obj, "0");
+    const useOneBased =
+      !hasZeroKey &&
+      Object.prototype.hasOwnProperty.call(obj, "1") &&
+      Object.prototype.hasOwnProperty.call(obj, String(expectedCount));
+
+    for (let i = 0; i < expectedCount; i++) {
+      const key = String(useOneBased ? i + 1 : i);
+      const text = cleanTranslationText(obj[key]);
+      if (text) result[i] = text;
+    }
+    return result;
+  }
+
+  // Fallback for single-line translation when model returns plain text instead of JSON
+  if (expectedCount === 1) {
+    const single = cleaned.replace(/^["']|["']$/g, "").trim();
+    if (single) result[0] = single;
+    return result;
+  }
+
+  // Fallback for numbered lines ONLY when count matches exactly
   const lines = cleaned
     .split("\n")
     .map((l) => l.trim())
     .filter((l) => l.length > 0)
     .map((l) => l.replace(/^\d+[\.\)\]:]\s*/, "").trim());
-
   if (lines.length === expectedCount) {
-    return lines;
+    for (let i = 0; i < expectedCount; i++) {
+      if (lines[i]) result[i] = lines[i];
+    }
   }
-  return lines.slice(0, expectedCount);
+  return result;
 }
 
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
@@ -199,12 +290,21 @@ async function translateBatch(
   lines: string[],
   contextSummary: string,
   signal?: AbortSignal,
-): Promise<string[]> {
+): Promise<(string | null)[]> {
+  const indexedInput: Record<string, string> = {};
+  for (let i = 0; i < lines.length; i++) {
+    indexedInput[String(i)] = lines[i];
+  }
+
   const userPayload = [
     contextSummary ? `Video context:\n${contextSummary}\n` : "",
-    `Translate the following ${lines.length} subtitle lines in order.`,
-    `Return ONLY a valid JSON array of exactly ${lines.length} translated strings, with no extra text or markdown.`,
-    JSON.stringify(lines),
+    lines.length === 1
+      ? `Translate the subtitle line below. Return ONLY a JSON object {"0": "translated text"} with no extra text or markdown.`
+      : `Translate EVERY subtitle entry below (${lines.length} entries, keys "0" through "${lines.length - 1}").`,
+    lines.length > 1
+      ? `IMPORTANT: Keep every exact numeric key ("0" to "${lines.length - 1}"). Do NOT merge, skip, or omit any key—even short fragments or interjections. Return ONLY a single valid JSON object mapping each key to its translated string, with no markdown or extra text.`
+      : "",
+    JSON.stringify(indexedInput),
   ]
     .filter(Boolean)
     .join("\n");
@@ -229,7 +329,7 @@ async function translateBatch(
     maxRetries: 2,
     signal,
   });
-  return parseTranslatedLines(content, lines.length);
+  return parseTranslatedBatch(content, lines.length);
 }
 
 export async function translateSubtitles(params: {
@@ -296,13 +396,7 @@ export async function translateSubtitles(params: {
   let completed = total - pendingIndices.length;
   params.onProgress(completed, total, [...workingCues]);
 
-  // 2. Build batches & run with provider.maxConcurrency
-  const BATCH_SIZE = 12;
-  const batches: number[][] = [];
-  for (let i = 0; i < pendingIndices.length; i += BATCH_SIZE) {
-    batches.push(pendingIndices.slice(i, i + BATCH_SIZE));
-  }
-
+  // 2. Run concurrent batches + automatic repair passes for any missed/dropped lines
   const contextSummary = params.settings.smartTranslation
     ? `Title: ${params.videoTitle}\nSample lines: ${params.cues
         .slice(0, 6)
@@ -312,55 +406,81 @@ export async function translateSubtitles(params: {
 
   const newCacheEntries: Record<string, string> = {};
   const concurrency = Math.max(1, Math.min(16, provider.maxConcurrency || 5));
-  let cursor = 0;
-  let failedCount = 0;
   let firstError = "";
   let translatedNewCount = 0;
 
-  async function worker() {
-    while (cursor < batches.length) {
-      if (params.signal?.aborted) break;
-      const batchIdx = cursor++;
-      const indices = batches[batchIdx];
-      const sourceLines = indices.map((i) => workingCues[i].text);
-      try {
-        const translated = await translateBatch(
-          provider!,
-          systemPrompt,
-          sourceLines,
-          contextSummary,
-          params.signal,
-        );
-        for (let j = 0; j < indices.length; j++) {
-          const cueIdx = indices[j];
-          const tr = translated[j] ?? "";
-          if (tr) {
-            workingCues[cueIdx] = { ...workingCues[cueIdx], translation: tr };
-            newCacheEntries[keys[cueIdx]] = tr;
-            translatedNewCount++;
-          } else {
-            failedCount++;
-          }
-        }
-        completed += indices.length;
-        params.onProgress(completed, total, [...workingCues]);
-      } catch (err) {
+  async function runTranslationPass(targetIndices: number[], batchSize: number) {
+    if (targetIndices.length === 0 || params.signal?.aborted) return;
+    const batches: number[][] = [];
+    for (let i = 0; i < targetIndices.length; i += batchSize) {
+      batches.push(targetIndices.slice(i, i + batchSize));
+    }
+
+    let cursor = 0;
+    async function worker() {
+      while (cursor < batches.length) {
         if (params.signal?.aborted) break;
-        failedCount += indices.length;
-        if (!firstError) {
-          firstError = err instanceof Error ? err.message : String(err);
+        const batchIdx = cursor++;
+        const indices = batches[batchIdx];
+        const sourceLines = indices.map((i) => workingCues[i].text);
+        try {
+          const translated = await translateBatch(
+            provider!,
+            systemPrompt,
+            sourceLines,
+            contextSummary,
+            params.signal,
+          );
+          let batchFilled = 0;
+          for (let j = 0; j < indices.length; j++) {
+            const cueIdx = indices[j];
+            const tr = translated[j] ?? "";
+            if (tr) {
+              workingCues[cueIdx] = { ...workingCues[cueIdx], translation: tr };
+              newCacheEntries[keys[cueIdx]] = tr;
+              translatedNewCount++;
+              batchFilled++;
+            }
+          }
+          if (batchFilled > 0) {
+            completed += batchFilled;
+            params.onProgress(completed, total, [...workingCues]);
+          }
+        } catch (err) {
+          if (params.signal?.aborted) break;
+          if (!firstError) {
+            firstError = err instanceof Error ? err.message : String(err);
+          }
         }
       }
     }
-  }
 
-  try {
     await Promise.all(
       Array.from(
         { length: Math.min(concurrency, Math.max(1, batches.length)) },
         () => worker(),
       ),
     );
+  }
+
+  const remainingMissing = () =>
+    pendingIndices.filter((i) => !workingCues[i].translation.trim());
+
+  try {
+    // Pass 1: standard batch size (10)
+    await runTranslationPass(pendingIndices, 10);
+
+    // Pass 2: smaller batches (4) for any lines skipped/merged or from failed batches
+    const afterPass1 = remainingMissing();
+    if (afterPass1.length > 0 && !params.signal?.aborted) {
+      await runTranslationPass(afterPass1, 4);
+    }
+
+    // Pass 3: single-line fallback (1) for any stubborn stragglers
+    const afterPass2 = remainingMissing();
+    if (afterPass2.length > 0 && !params.signal?.aborted) {
+      await runTranslationPass(afterPass2, 1);
+    }
   } finally {
     // Always persist any completed translations so quota and progress are never lost
     if (translatedNewCount > 0 || cachedHits > 0) {
@@ -371,6 +491,8 @@ export async function translateSubtitles(params: {
       );
     }
   }
+
+  const failedCount = remainingMissing().length;
 
   const statsRaw = SubraTranslate.saveCacheEntries(
     JSON.stringify(newCacheEntries),

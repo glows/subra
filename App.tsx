@@ -1,5 +1,5 @@
 import { mount, Text, View } from "nsh";
-import { Toast, ToastStack } from "nsh/base";
+import { Button, Toast, ToastStack } from "nsh/base";
 import { Application, Window } from "nsh/desktop";
 import { Icon } from "./ui/components/Icon";
 import { PlaceholderPage } from "./ui/components/PlaceholderPage";
@@ -25,8 +25,11 @@ import {
   setupBatchRunning,
   setupBatchProgress,
   missingComponents,
+  playerFullscreen,
+  sidebarOpen,
   toastStackExpanded,
   toasts,
+  toggleSidebar,
   type ToastTone,
   videos,
 } from "./ui/store";
@@ -237,7 +240,43 @@ function App() {
       >
         <Sidebar />
         <View style={{ flex: 1, position: "relative" }}>
-          <MissingComponentsBanner />
+          {activeVideoId() && playerFullscreen() ? null : <MissingComponentsBanner />}
+          {!sidebarOpen() && !activeVideoId() && activeRoute() !== "all-videos" ? (
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                paddingLeft: 24,
+                paddingRight: 24,
+                paddingTop: 12,
+                paddingBottom: 8,
+                borderBottomColor: palette.sidebarBorder,
+                borderBottomWidth: 1,
+                backgroundColor: palette.mainBg,
+              }}
+            >
+              <Button
+                testID="sidebar-expand-btn"
+                onPress={toggleSidebar}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
+                  paddingLeft: 9,
+                  paddingRight: 10,
+                  paddingTop: 5,
+                  paddingBottom: 5,
+                  borderRadius: 7,
+                  backgroundColor: palette.buttonBg,
+                }}
+              >
+                <Icon name="panel-left" size={14} color={palette.textPrimary} />
+                <Text style={{ color: palette.textPrimary, fontSize: 12, fontWeight: "500" }}>
+                  {t("sidebar.show")}
+                </Text>
+              </Button>
+            </View>
+          ) : null}
           <View style={{ flex: 1 }}>
             {activeVideoId() ? (
               <ActivePlayerSlot />

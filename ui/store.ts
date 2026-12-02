@@ -475,7 +475,77 @@ export function openVideo(videoId: string) {
   }
 }
 
+export const SIDEBAR_WIDTH = 210;
+export const sidebarOpen = signal(true);
+export const sidebarProgress = signal(1);
+export const sidebarRenderedWidth = signal(SIDEBAR_WIDTH);
+export const sidebarMounted = signal(true);
+
+let sidebarAnimToken = 0;
+
+export function setSidebarVisible(visible: boolean, immediate = false) {
+  sidebarAnimToken += 1;
+  const token = sidebarAnimToken;
+
+  if (immediate) {
+    sidebarProgress.set(visible ? 1 : 0);
+    sidebarRenderedWidth.set(visible ? SIDEBAR_WIDTH : 0);
+    sidebarMounted.set(visible);
+    return;
+  }
+
+  if (visible && !sidebarMounted()) {
+    sidebarProgress.set(0);
+    sidebarRenderedWidth.set(0);
+    sidebarMounted.set(true);
+  }
+
+  const startProgress = sidebarProgress();
+  const endProgress = visible ? 1 : 0;
+  if (Math.abs(endProgress - startProgress) < 0.001) {
+    sidebarRenderedWidth.set(visible ? SIDEBAR_WIDTH : 0);
+    if (!visible) sidebarMounted.set(false);
+    return;
+  }
+
+  const durationMs = 280;
+  let startTime: number | null = null;
+
+  const step = (now: number) => {
+    if (token !== sidebarAnimToken) return;
+    if (startTime === null) {
+      startTime = now;
+    }
+    const rawT = Math.min(1, Math.max(0, (now - startTime) / durationMs));
+    const eased = 1 - Math.pow(1 - rawT, 4);
+    const currentProgress = startProgress + (endProgress - startProgress) * eased;
+    sidebarProgress.set(currentProgress);
+    sidebarRenderedWidth.set(SIDEBAR_WIDTH * currentProgress);
+
+    if (rawT < 1) {
+      requestAnimationFrame(step);
+    } else {
+      sidebarProgress.set(endProgress);
+      sidebarRenderedWidth.set(visible ? SIDEBAR_WIDTH : 0);
+    }
+  };
+
+  requestAnimationFrame(step);
+}
+
+export function toggleSidebar() {
+  const next = !sidebarOpen();
+  sidebarOpen.set(next);
+  setSidebarVisible(next);
+}
+
+export const playerFullscreen = signal(false);
+
 export function closeVideo() {
+  if (playerFullscreen()) {
+    playerFullscreen.set(false);
+    setSidebarVisible(sidebarOpen());
+  }
   activeVideoId.set(null);
   activeSubtitles.set([]);
   activeSummary.set("");
