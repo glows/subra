@@ -1,4 +1,6 @@
 import { signal } from "nsh";
+import { AlertDialog } from "nsh/base";
+import { setLocale } from "nsh/i18n";
 import {
   SubraConfig,
   SubraDownloader,
@@ -7,6 +9,7 @@ import {
   SubraSystem,
   SubraTranslate,
 } from "subra/native";
+import { errorText, t } from "./i18n";
 import {
   summarizeVideoSubtitles,
   translateSubtitles,
@@ -81,9 +84,30 @@ function loadInitialSettings(): SubraSettings {
   };
 }
 
-function loadDetectedComponents(): ComponentStatus[] {
+export const currentPlatform: string = (() => {
   try {
-    const raw = SubraSystem.detectComponents();
+    return SubraSystem.platform() || "macos";
+  } catch {
+    return "macos";
+  }
+})();
+
+export const fileManagerLabel =
+  currentPlatform === "windows"
+    ? "Explorer"
+    : currentPlatform === "linux"
+      ? "Files"
+      : "Finder";
+
+const FALLBACK_COMPONENTS: ComponentStatus[] = [
+  { id: "yt-dlp", name: "yt-dlp", description: "Downloads videos and subtitles from YouTube & X", version: "Checking...", source: "Pending", installed: true, required: true },
+  { id: "ffmpeg", name: "FFmpeg", description: "Extracts covers, media metadata, and 16kHz audio", version: "Checking...", source: "Pending", installed: true, required: true },
+  { id: "whisper-cli", name: "whisper-cli", description: "Runs local speech recognition", version: "Checking...", source: "Pending", installed: true, required: true },
+  { id: "whisper-model", name: "Whisper Model", description: "Local GGML speech recognition model", version: "Checking...", source: "Pending", installed: true, required: true },
+];
+
+function parseDetectedComponents(raw: string): ComponentStatus[] {
+  try {
     const parsed = JSON.parse(raw) as ComponentStatus[];
     if (Array.isArray(parsed) && parsed.length > 0) {
       return parsed;
@@ -115,6 +139,16 @@ function scanLibrarySync(libraryPath: string): VideoItem[] {
 const initialSettings = loadInitialSettings();
 const initialVideos = scanLibrarySync(initialSettings.libraryPath);
 
+function syncNativeLocale(appLanguage: string) {
+  try {
+    setLocale(appLanguage === "system" ? null : appLanguage);
+  } catch {
+    // Ignore in environments without native i18n
+  }
+}
+
+syncNativeLocale(initialSettings.appLanguage);
+
 export const activeRoute = signal<NavRoute>("all-videos");
 export const settings = signal<SubraSettings>({
   ...initialSettings,
@@ -140,34 +174,230 @@ export const downloadingModelId = signal<string | null>(null);
 export const transcribingVideoId = signal<string | null>(null);
 export const transcribeProgress = signal<TranscribeProgressState | null>(null);
 export const translatingProgress = signal<{ done: number; total: number } | null>(null);
+export interface DownloadProgressState {
+  active: boolean;
+  url: string;
+  stage: string;
+  percent: number;
+  speed: string;
+  eta: string;
+}
+
 export const downloadingUrl = signal<string | null>(null);
+export const downloadProgress = signal<DownloadProgressState | null>(null);
 export const installingComponentId = signal<string | null>(null);
+export const setupBatchRunning = signal(false);
+export const setupBatchProgress = signal<{ current: number; total: number; name: string } | null>(null);
+export const componentInstallErrors = signal<Record<string, string>>({});
+export const modelDownloadError = signal<string>("");
+export const modelDownloadBytes = signal<number>(0);
 export const dismissedSetupBanner = signal<boolean>(false);
-export const components = signal<ComponentStatus[]>(loadDetectedComponents());
+export const components = signal<ComponentStatus[]>(FALLBACK_COMPONENTS);
+export type ToastTone = "info" | "success" | "warning" | "error";
+
+export interface ToastItem {
+  id: number;
+  message: string;
+  tone: ToastTone;
+  status: "starting" | "present" | "ending";
+}
+
 export const statusToast = signal<string>("");
+export const toasts = signal<ToastItem[]>([]);
+export const toastStackExpanded = signal<boolean>(false);
+
+// Kick off non-blocking component detection after initial render
+void (async () => {
+  try {
+    const raw = await SubraSystem.detectComponentsAsync();
+    components.set(parseDetectedComponents(raw));
+  } catch {
+    // Keep fallback in headless/web test environments
+  }
+})();
 
 export function missingComponents(): ComponentStatus[] {
   return components().filter((c) => c.required !== false && !c.installed);
 }
 
-let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let nextToastId = 1;
+const toastTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
-export function showToast(message: string) {
-  statusToast.set(message);
-  if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    statusToast.set("");
-  }, 3200);
+function inferToastTone(message: string): ToastTone {
+  const lower = message.toLowerCase();
+  if (
+    lower.includes("failed") ||
+    lower.includes("error") ||
+    lower.includes("could not") ||
+    message.includes("失败") ||
+    message.includes("出错") ||
+    message.includes("无法") ||
+    message.includes("失敗") ||
+    message.includes("できません")
+  ) {
+    return "error";
+  }
+  if (
+    lower.includes("partial") ||
+    lower.includes("incomplete") ||
+    lower.includes("cancel") ||
+    lower.includes("already") ||
+    lower.includes("wait for") ||
+    lower.includes("missing") ||
+    message.includes("部分") ||
+    message.includes("未完成") ||
+    message.includes("取消") ||
+    message.includes("停止") ||
+    message.includes("正在") ||
+    message.includes("请先") ||
+    message.includes("缺少")
+  ) {
+    return "warning";
+  }
+  if (
+    lower.includes("ready") ||
+    lower.includes("saved") ||
+    lower.includes("installed") ||
+    lower.includes("downloaded") ||
+    lower.includes("translated") ||
+    lower.includes("transcribed") ||
+    lower.includes("exported") ||
+    lower.includes("imported") ||
+    lower.includes("complete") ||
+    lower.includes("synced") ||
+    message.includes("就绪") ||
+    message.includes("已保存") ||
+    message.includes("已安装") ||
+    message.includes("已下载") ||
+    message.includes("已翻译") ||
+    message.includes("已完成") ||
+    message.includes("已导出") ||
+    message.includes("已导入") ||
+    message.includes("已同步") ||
+    message.includes("已恢复") ||
+    message.includes("已清空") ||
+    message.includes("已复制")
+  ) {
+    return "success";
+  }
+  return "info";
 }
 
-export function updateSettings(patch: Partial<SubraSettings>) {
-  const next: SubraSettings = { ...settings(), ...patch };
-  settings.set(next);
+function scheduleToastAutoDismiss(id: number, durationMs = 3600) {
+  const existing = toastTimers.get(id);
+  if (existing) clearTimeout(existing);
+  const timer = setTimeout(() => {
+    toastTimers.delete(id);
+    if (toastStackExpanded()) {
+      scheduleToastAutoDismiss(id, 1500);
+      return;
+    }
+    dismissToast(id);
+  }, durationMs);
+  toastTimers.set(id, timer);
+}
+
+export function dismissToast(id: number) {
+  const existing = toastTimers.get(id);
+  if (existing) {
+    clearTimeout(existing);
+    toastTimers.delete(id);
+  }
+  const current = toasts();
+  const target = current.find((t) => t.id === id);
+  if (!target || target.status === "ending") return;
+
+  toasts.set(
+    current.map((t) => (t.id === id ? { ...t, status: "ending" } : t)),
+  );
+  setTimeout(() => {
+    const remaining = toasts().filter((t) => t.id !== id);
+    toasts.set(remaining);
+    if (remaining.length === 0) {
+      statusToast.set("");
+    }
+  }, 220);
+}
+
+export function dismissNewestToast() {
+  const list = toasts();
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (list[i].status !== "ending") {
+      dismissToast(list[i].id);
+      return;
+    }
+  }
+}
+
+export function showToast(message: string, tone?: ToastTone) {
+  statusToast.set(message);
+  const resolvedTone = tone ?? inferToastTone(message);
+  const durationMs = resolvedTone === "error" ? 5000 : 3600;
+
+  // Refresh existing identical toast instead of stacking duplicates
+  const existing = toasts().find(
+    (item) => item.message === message && item.status !== "ending",
+  );
+  if (existing) {
+    scheduleToastAutoDismiss(existing.id, durationMs);
+    return;
+  }
+
+  const id = nextToastId++;
+  const item: ToastItem = {
+    id,
+    message,
+    tone: resolvedTone,
+    status: "starting",
+  };
+  const next = [...toasts().slice(-4), item];
+  toasts.set(next);
+
+  setTimeout(() => {
+    toasts.set(
+      toasts().map((t) =>
+        t.id === id && t.status === "starting" ? { ...t, status: "present" } : t,
+      ),
+    );
+  }, 16);
+
+  scheduleToastAutoDismiss(id, durationMs);
+}
+
+let saveSettingsTimer: ReturnType<typeof setTimeout> | null = null;
+
+function persistSettingsNow(next: SubraSettings) {
   try {
     SubraConfig.saveSettings(JSON.stringify(next, null, 2));
   } catch {
     // Ignore write failures in headless test environments
   }
+}
+
+export function updateSettings(patch: Partial<SubraSettings>) {
+  const next: SubraSettings = { ...settings(), ...patch };
+  settings.set(next);
+  if (patch.appLanguage !== undefined) {
+    syncNativeLocale(patch.appLanguage);
+  }
+  if (saveSettingsTimer) {
+    clearTimeout(saveSettingsTimer);
+    saveSettingsTimer = null;
+  }
+  persistSettingsNow(next);
+}
+
+export function updateSettingsDebounced(
+  patch: Partial<SubraSettings>,
+  delayMs = 350,
+) {
+  const next: SubraSettings = { ...settings(), ...patch };
+  settings.set(next);
+  if (saveSettingsTimer) clearTimeout(saveSettingsTimer);
+  saveSettingsTimer = setTimeout(() => {
+    saveSettingsTimer = null;
+    persistSettingsNow(settings());
+  }, delayMs);
 }
 
 export function updateProvider(providerId: string, patch: Partial<AiProviderConfig>) {
@@ -183,7 +413,12 @@ export function refreshLibrary(silent = false) {
   videos.set(list);
   settings.set({ ...settings(), videoCount: list.length });
   if (!silent) {
-    showToast(`Library synced (${list.length} ${list.length === 1 ? "video" : "videos"})`);
+    showToast(
+      list.length === 1
+        ? t("toast.librarySyncedOne")
+        : t("toast.librarySyncedMany", { count: list.length }),
+      "success",
+    );
   }
 }
 
@@ -198,14 +433,17 @@ export async function importLocalVideos(): Promise<VideoItem[]> {
     refreshLibrary(true);
     if (imported.length > 0) {
       showToast(
-        `Imported ${imported.length} ${imported.length === 1 ? "video" : "videos"}`,
+        imported.length === 1
+          ? t("toast.importedOne")
+          : t("toast.importedMany", { count: imported.length }),
+        "success",
       );
     } else if (errors.length > 0) {
-      showToast(`Import error: ${errors[0]}`);
+      showToast(t("toast.importError", { error: errors[0] }), "error");
     }
     return imported;
   } catch (err) {
-    showToast(`Import failed: ${String(err)}`);
+    showToast(t("toast.importFailed", { error: errorText(err) }), "error");
     return [];
   } finally {
     importingVideos.set(false);
@@ -266,26 +504,61 @@ export async function deleteVideoItem(videoId: string) {
       closeVideo();
     }
     refreshLibrary(true);
-    showToast("Video moved to Trash");
+    showToast(t("toast.videoTrashed"), "success");
   } else {
-    showToast("Could not delete video");
+    showToast(t("toast.videoDeleteFailed"), "error");
   }
+}
+
+export async function confirmAndDeleteVideo(video: Pick<VideoItem, "id" | "title">) {
+  try {
+    const res = await AlertDialog.show({
+      title: t("dialog.deleteVideoTitle", { title: video.title }),
+      description: t("dialog.deleteVideoDesc"),
+      closeOnEscape: true,
+      closeOnBackdropPress: true,
+      actions: [
+        { id: "cancel", label: t("dialog.cancel"), role: "cancel" },
+        { id: "delete", label: t("dialog.moveToTrash"), role: "destructive" },
+      ],
+    });
+    if (res.action !== "delete") return;
+  } catch {
+    // Fallback if native dialog is unavailable in headless environments
+  }
+  await deleteVideoItem(video.id);
 }
 
 export async function revealVideoFolder(videoId: string) {
   const ok = await SubraLibrary.revealVideoFolder(settings().libraryPath, videoId);
   if (!ok) {
-    showToast("Could not open video folder in Finder");
+    showToast(t("toast.revealFailed", { fm: fileManagerLabel }), "error");
   }
 }
 
-export async function downloadWhisperModel(modelId: string, name: string) {
+export async function downloadWhisperModel(modelId: string, name: string): Promise<boolean> {
+  if ((installingComponentId() || setupBatchRunning()) && installingComponentId() !== "whisper-model") {
+    showToast(t("toast.waitInstall"), "warning");
+    return false;
+  }
   if (downloadingModelId()) {
-    showToast("Another Whisper model is currently downloading");
-    return;
+    showToast(t("toast.modelAlreadyDownloading"), "warning");
+    return false;
   }
   downloadingModelId.set(modelId);
-  showToast(`Downloading ${name}...`);
+  modelDownloadError.set("");
+  modelDownloadBytes.set(0);
+  const refreshBytes = () => {
+    try {
+      const bytes = Number(SubraSpeech.modelDownloadBytes(modelId));
+      if (Number.isFinite(bytes) && bytes >= 0) modelDownloadBytes.set(bytes);
+    } catch {
+      // Downloading remains usable if progress is temporarily unavailable.
+    }
+  };
+  refreshBytes();
+  const progressTimer = setInterval(refreshBytes, 1000);
+  showToast(t("toast.downloadingItem", { name }), "info");
   try {
     const raw = await SubraSpeech.downloadModel(modelId, settings().networkProxy);
     const res = JSON.parse(raw || '{"ok":false,"error":"Unknown error"}') as {
@@ -293,19 +566,30 @@ export async function downloadWhisperModel(modelId: string, name: string) {
       error: string;
     };
     const updatedModels = loadDownloadedModelsSync();
-    if (res.ok) {
+    if (res.ok && updatedModels.includes(modelId)) {
       updateSettings({
         downloadedWhisperModels: updatedModels,
         selectedWhisperModel: modelId,
       });
-      showToast(`Downloaded & activated ${name}`);
+      showToast(t("toast.modelActivated", { name }), "success");
+      componentInstallErrors.set({ ...componentInstallErrors(), "whisper-model": "" });
+      redetectComponents(true);
+      return true;
     } else {
-      showToast(`Download failed: ${res.error}`);
+      const error = res.error || t("toast.downloadRetryHint");
+      modelDownloadError.set(error);
+      showToast(t("toast.downloadFailed", { error }), "error");
+      return false;
     }
   } catch (err) {
-    showToast(`Download error: ${String(err)}`);
+    const msg = errorText(err);
+    modelDownloadError.set(msg);
+    showToast(t("toast.downloadError", { error: msg }), "error");
+    return false;
   } finally {
+    clearInterval(progressTimer);
     downloadingModelId.set(null);
+    modelDownloadBytes.set(0);
   }
 }
 
@@ -320,17 +604,46 @@ export function deleteWhisperModel(modelId: string, name: string) {
     downloadedWhisperModels: updatedModels,
     selectedWhisperModel: nextSelected,
   });
-  showToast(ok ? `Removed ${name}` : `Model ${name} was not on disk`);
+  showToast(
+    ok ? t("toast.modelRemoved", { name }) : t("toast.modelNotOnDisk", { name }),
+    ok ? "info" : "warning",
+  );
+  redetectComponents(true);
+}
+
+export async function confirmAndDeleteWhisperModel(
+  modelId: string,
+  name: string,
+  sizeLabel?: string,
+) {
+  try {
+    const res = await AlertDialog.show({
+      title: t("dialog.removeModelTitle", { name }),
+      description: sizeLabel
+        ? t("dialog.removeModelDescWithSize", { size: sizeLabel })
+        : t("dialog.removeModelDesc"),
+      closeOnEscape: true,
+      closeOnBackdropPress: true,
+      actions: [
+        { id: "cancel", label: t("dialog.cancel"), role: "cancel" },
+        { id: "delete", label: t("dialog.removeModel"), role: "destructive" },
+      ],
+    });
+    if (res.action !== "delete") return;
+  } catch {
+    // Fallback if native dialog is unavailable in headless environments
+  }
+  deleteWhisperModel(modelId, name);
 }
 
 export async function transcribeVideo(videoId: string) {
   if (transcribingVideoId()) {
-    showToast("A transcription job is already running");
+    showToast(t("toast.transcribeRunning"), "warning");
     return;
   }
   const modelId = settings().selectedWhisperModel;
   if (!modelId) {
-    showToast("Select or download a Whisper model in Speech Recognition first");
+    showToast(t("toast.selectModelFirst"), "warning");
     return;
   }
   transcribingVideoId.set(videoId);
@@ -346,9 +659,10 @@ export async function transcribeVideo(videoId: string) {
     latestLine: "",
   });
 
+  let fetchedCueCount = 0;
   const pollTimer = setInterval(() => {
     try {
-      const raw = SubraSpeech.getTranscribeProgress();
+      const raw = SubraSpeech.getTranscribeProgressSince(fetchedCueCount);
       const parsed = JSON.parse(raw || "{}") as Partial<TranscribeProgressState>;
       if (parsed && typeof parsed.percent === "number") {
         transcribeProgress.set({
@@ -358,14 +672,12 @@ export async function transcribeVideo(videoId: string) {
           percent: parsed.percent,
           segments: parsed.segments ?? 0,
           latestLine: parsed.latestLine ?? "",
-          liveCues: parsed.liveCues,
         });
-        if (
-          activeVideoId() === videoId &&
-          Array.isArray(parsed.liveCues) &&
-          parsed.liveCues.length > activeSubtitles().length
-        ) {
-          activeSubtitles.set(parsed.liveCues);
+        if (Array.isArray(parsed.liveCues) && parsed.liveCues.length > 0) {
+          fetchedCueCount += parsed.liveCues.length;
+          if (activeVideoId() === videoId) {
+            activeSubtitles.set([...activeSubtitles(), ...parsed.liveCues]);
+          }
         }
       }
     } catch {
@@ -373,7 +685,7 @@ export async function transcribeVideo(videoId: string) {
     }
   }, 250);
 
-  showToast(`Transcribing with Whisper (${modelId})...`);
+  showToast(t("toast.transcribing", { model: modelId }), "info");
   try {
     const raw = await SubraSpeech.transcribeVideo(
       settings().libraryPath,
@@ -390,16 +702,25 @@ export async function transcribeVideo(videoId: string) {
       if (activeVideoId() === videoId) {
         reloadActiveSubtitles(videoId);
       }
-      showToast(`Transcribed ${res.cueCount} subtitle segments`);
+      showToast(t("toast.transcribed", { count: res.cueCount }), "success");
     } else {
-      showToast(`Transcription failed: ${res.error}`);
+      showToast(t("toast.transcribeFailed", { error: res.error }), "error");
     }
   } catch (err) {
-    showToast(`Transcription error: ${String(err)}`);
+    showToast(t("toast.transcribeError", { error: errorText(err) }), "error");
   } finally {
     clearInterval(pollTimer);
     transcribingVideoId.set(null);
     transcribeProgress.set(null);
+  }
+}
+
+let activeTranslateController: AbortController | null = null;
+
+export function cancelTranslation() {
+  if (activeTranslateController) {
+    activeTranslateController.abort();
+    showToast(t("toast.translatingCancelling"), "warning");
   }
 }
 
@@ -408,31 +729,40 @@ export async function translateVideoSubtitles(
   videoTitle: string,
 ) {
   if (translatingProgress()) {
-    showToast("Translation is already in progress");
+    showToast(t("toast.translationInProgress"), "warning");
     return;
   }
   const cues = activeSubtitles();
   if (cues.length === 0) {
-    showToast("Transcribe the video first before translating");
+    showToast(t("toast.transcribeBeforeTranslate"), "warning");
     return;
   }
 
+  const controller = new AbortController();
+  activeTranslateController = controller;
   translatingProgress.set({ done: 0, total: cues.length });
   try {
-    const { cues: translatedCues, cacheStats, cachedHits } =
-      await translateSubtitles({
-        libraryPath: settings().libraryPath,
-        videoId,
-        videoTitle,
-        cues,
-        settings: settings(),
-        onProgress: (done, total, updatedCues) => {
-          translatingProgress.set({ done, total });
-          if (activeVideoId() === videoId) {
-            activeSubtitles.set(updatedCues);
-          }
-        },
-      });
+    const {
+      cues: translatedCues,
+      cacheStats,
+      cachedHits,
+      failedCount,
+      cancelled,
+      firstError,
+    } = await translateSubtitles({
+      libraryPath: settings().libraryPath,
+      videoId,
+      videoTitle,
+      cues,
+      settings: settings(),
+      signal: controller.signal,
+      onProgress: (done, total, updatedCues) => {
+        translatingProgress.set({ done, total });
+        if (activeVideoId() === videoId) {
+          activeSubtitles.set(updatedCues);
+        }
+      },
+    });
 
     if (activeVideoId() === videoId) {
       activeSubtitles.set(translatedCues);
@@ -441,12 +771,31 @@ export async function translateVideoSubtitles(
       cachedSentences: cacheStats.sentences,
       cachedBytes: cacheStats.bytes,
     });
-    showToast(
-      `Translated ${translatedCues.length} lines (${cachedHits} from cache)`,
-    );
+    if (cancelled) {
+      showToast(t("toast.translationStopped"), "warning");
+    } else if (failedCount > 0) {
+      showToast(
+        t("toast.partialTranslation", {
+          failed: failedCount,
+          error: firstError || t("toast.retryToFinish"),
+        }),
+        "warning",
+      );
+    } else {
+      showToast(
+        t("toast.translatedLines", {
+          total: translatedCues.length,
+          cached: cachedHits,
+        }),
+        "success",
+      );
+    }
   } catch (err) {
-    showToast(`Translation failed: ${String(err)}`);
+    showToast(t("toast.translationFailed", { error: errorText(err) }), "error");
   } finally {
+    if (activeTranslateController === controller) {
+      activeTranslateController = null;
+    }
     translatingProgress.set(null);
   }
 }
@@ -454,7 +803,7 @@ export async function translateVideoSubtitles(
 export function clearTranslationCache() {
   SubraTranslate.clearCache();
   updateSettings({ cachedSentences: 0, cachedBytes: 0 });
-  showToast("Translation cache cleared");
+  showToast(t("toast.cacheCleared"), "success");
 }
 
 export async function summarizeActiveVideo(
@@ -462,16 +811,16 @@ export async function summarizeActiveVideo(
   videoTitle: string,
 ) {
   if (summarizingVideoId()) {
-    showToast("AI summary is already generating");
+    showToast(t("toast.summaryInProgress"), "warning");
     return;
   }
   const cues = activeSubtitles();
   if (cues.length === 0) {
-    showToast("Transcribe the video first before generating a summary");
+    showToast(t("toast.transcribeBeforeSummary"), "warning");
     return;
   }
   summarizingVideoId.set(videoId);
-  showToast("Generating AI video summary...");
+  showToast(t("toast.generatingSummary"), "info");
   try {
     const text = await summarizeVideoSubtitles({
       libraryPath: settings().libraryPath,
@@ -483,9 +832,9 @@ export async function summarizeActiveVideo(
     if (activeVideoId() === videoId) {
       activeSummary.set(text);
     }
-    showToast("AI summary saved to summary.md");
+    showToast(t("toast.summarySaved"), "success");
   } catch (err) {
-    showToast(`Summary failed: ${String(err)}`);
+    showToast(t("toast.summaryFailed", { error: errorText(err) }), "error");
   } finally {
     summarizingVideoId.set(null);
   }
@@ -498,7 +847,7 @@ export async function exportVideoSubtitles(
 ) {
   const cues = activeSubtitles();
   if (cues.length === 0) {
-    showToast("No subtitles to export");
+    showToast(t("toast.noSubtitlesExport"), "warning");
     return;
   }
   try {
@@ -516,12 +865,12 @@ export async function exportVideoSubtitles(
     };
     if (res.cancelled) return;
     if (res.ok) {
-      showToast(`Exported ${format.toUpperCase()} successfully`);
+      showToast(t("toast.exported", { format: format.toUpperCase() }), "success");
     } else {
-      showToast(`Export failed: ${res.error}`);
+      showToast(t("toast.exportFailed", { error: res.error }), "error");
     }
   } catch (err) {
-    showToast(`Export error: ${String(err)}`);
+    showToast(t("toast.exportError", { error: errorText(err) }), "error");
   }
 }
 
@@ -553,11 +902,38 @@ export async function downloadRemoteVideo(params: {
   downloadSubs: boolean;
 }): Promise<VideoItem | null> {
   if (downloadingUrl()) {
-    showToast("A download is already in progress");
+    showToast(t("toast.downloadInProgress"), "warning");
     return null;
   }
   downloadingUrl.set(params.url);
-  showToast("Downloading with yt-dlp...");
+  downloadProgress.set({
+    active: true,
+    url: params.url,
+    stage: t("download.downloading"),
+    percent: 0,
+    speed: "",
+    eta: "",
+  });
+  const dlPollTimer = setInterval(() => {
+    try {
+      const raw = SubraDownloader.getDownloadProgress();
+      const parsed = JSON.parse(raw || "{}") as Partial<DownloadProgressState>;
+      if (parsed && typeof parsed.percent === "number") {
+        downloadProgress.set({
+          active: Boolean(parsed.active),
+          url: parsed.url ?? params.url,
+          stage: parsed.stage || t("download.downloading"),
+          percent: parsed.percent,
+          speed: parsed.speed ?? "",
+          eta: parsed.eta ?? "",
+        });
+      }
+    } catch {
+      // Ignore transient parse errors
+    }
+  }, 300);
+
+  showToast(t("toast.downloadingYtdlp"), "info");
   try {
     const raw = await SubraDownloader.downloadVideo(
       params.url,
@@ -574,56 +950,76 @@ export async function downloadRemoteVideo(params: {
     };
     if (res.ok && res.item) {
       refreshLibrary(true);
-      showToast(`Downloaded "${res.item.title}"`);
+      showToast(t("toast.downloadedVideo", { title: res.item.title }), "success");
       return res.item;
     }
-    showToast(`Download failed: ${res.error}`);
+    showToast(t("toast.downloadFailed", { error: res.error }), "error");
     return null;
   } catch (err) {
-    showToast(`Download error: ${String(err)}`);
+    showToast(t("toast.downloadError", { error: errorText(err) }), "error");
     return null;
   } finally {
+    clearInterval(dlPollTimer);
     downloadingUrl.set(null);
+    downloadProgress.set(null);
   }
 }
 
-export function redetectComponents(silent = false) {
-  components.set(loadDetectedComponents());
+export async function redetectComponentsAsync(silent = false) {
+  try {
+    const raw = await SubraSystem.detectComponentsAsync();
+    components.set(parseDetectedComponents(raw));
+  } catch {
+    components.set(parseDetectedComponents(SubraSystem.detectComponents()));
+  }
   if (!silent) {
     const missing = missingComponents().length;
     showToast(
       missing === 0
-        ? "All required components are ready"
-        : `Component check complete (${missing} missing)`,
+        ? t("toast.componentsReady")
+        : t("toast.componentsCheckMissing", { missing }),
+      missing === 0 ? "success" : "warning",
     );
   }
+}
+
+export function redetectComponents(silent = false) {
+  void redetectComponentsAsync(silent);
 }
 
 export async function installComponent(
   componentId: string,
   name: string,
+  fromBatch = false,
 ): Promise<boolean> {
-  if (installingComponentId()) {
-    showToast("Another component installation is in progress");
+  if (installingComponentId() || (setupBatchRunning() && !fromBatch) || downloadingModelId()) {
+    showToast(t("toast.componentInstallBusy"), "warning");
     return false;
   }
+  componentInstallErrors.set({ ...componentInstallErrors(), [componentId]: "" });
 
   if (componentId === "whisper-model") {
     installingComponentId.set(componentId);
     try {
-      await downloadWhisperModel(
+      const ok = await downloadWhisperModel(
         "large-v3-turbo-compressed",
         "Large v3 Turbo (Compressed)",
       );
-      redetectComponents(true);
-      return components().some((c) => c.id === "whisper-model" && c.installed);
+      await redetectComponentsAsync(true);
+      if (!ok) {
+        componentInstallErrors.set({
+          ...componentInstallErrors(),
+          [componentId]: modelDownloadError() || t("toast.downloadRetryHint"),
+        });
+      }
+      return ok;
     } finally {
       installingComponentId.set(null);
     }
   }
 
   installingComponentId.set(componentId);
-  showToast(`Installing ${name}...`);
+  showToast(t("toast.installingComponent", { name }), "info");
   try {
     const raw = await SubraSystem.installComponent(
       componentId,
@@ -633,15 +1029,20 @@ export async function installComponent(
       ok: boolean;
       error: string;
     };
-    redetectComponents(true);
-    if (res.ok) {
-      showToast(`Installed ${name}`);
+    await redetectComponentsAsync(true);
+    const detected = components().some((c) => c.id === componentId && c.installed);
+    if (res.ok && detected) {
+      showToast(t("toast.installedComponent", { name }), "success");
       return true;
     }
-    showToast(`Install failed: ${res.error}`);
+    const error = res.error || t("toast.installNotAvailable");
+    componentInstallErrors.set({ ...componentInstallErrors(), [componentId]: error });
+    showToast(t("toast.installFailed", { error }), "error");
     return false;
   } catch (err) {
-    showToast(`Install error: ${String(err)}`);
+    const msg = errorText(err);
+    componentInstallErrors.set({ ...componentInstallErrors(), [componentId]: msg });
+    showToast(t("toast.installError", { error: msg }), "error");
     return false;
   } finally {
     installingComponentId.set(null);
@@ -649,12 +1050,31 @@ export async function installComponent(
 }
 
 export async function installAllMissingComponents() {
-  const missing = missingComponents();
-  for (const comp of missing) {
-    const ok = await installComponent(comp.id, comp.name);
-    if (!ok) break;
+  if (setupBatchRunning() || installingComponentId() || downloadingModelId()) {
+    showToast(t("toast.setupBusy"), "warning");
+    return;
   }
-  redetectComponents(false);
+  setupBatchRunning.set(true);
+  try {
+    await redetectComponentsAsync(true);
+    const missing = missingComponents();
+    const failed: string[] = [];
+    for (let index = 0; index < missing.length; index++) {
+      const comp = missing[index];
+      setupBatchProgress.set({ current: index + 1, total: missing.length, name: comp.name });
+      if (!(await installComponent(comp.id, comp.name, true))) failed.push(comp.name);
+    }
+    await redetectComponentsAsync(true);
+    showToast(
+      failed.length
+        ? t("toast.setupIncomplete", { names: failed.join(", ") })
+        : t("toast.componentsReady"),
+      failed.length ? "warning" : "success",
+    );
+  } finally {
+    setupBatchProgress.set(null);
+    setupBatchRunning.set(false);
+  }
 }
 
 export async function switchLibraryFolder() {
@@ -664,17 +1084,17 @@ export async function switchLibraryFolder() {
       updateSettings({ libraryPath: chosen });
       closeVideo();
       refreshLibrary(true);
-      showToast(`Switched library to ${chosen}`);
+      showToast(t("toast.switchedLibrary", { path: chosen }), "success");
     }
   } catch {
-    showToast("Folder picker is only available on desktop");
+    showToast(t("toast.pickerDesktopOnly"), "warning");
   }
 }
 
 export async function revealLibraryFolder() {
   const ok = await SubraSystem.revealFolder(settings().libraryPath);
   if (!ok) {
-    showToast("Could not open folder in Finder");
+    showToast(t("toast.revealFailed", { fm: fileManagerLabel }), "error");
   }
 }
 

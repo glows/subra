@@ -24,6 +24,25 @@ nsh check
 nsh test
 ```
 
+### Windows development
+
+Install Rust (the `x86_64-pc-windows-gnu` toolchain needs MinGW-w64's `gcc` and `dlltool` on PATH) and Native Shell. In PowerShell:
+
+```powershell
+cd D:\arbpro\subra
+nsh run --target windows
+```
+
+The development command keeps a terminal open for logs. Packaged `Subra.exe` uses the Windows GUI subsystem; background downloads, extraction, detection, and transcription run without creating console windows.
+
+Initialization downloads retry transient errors and stop stalled connections. Failed model transfers retain `.part` files and resume when retried. Settings → General keeps component errors visible and offers Retry; Install All continues with other components after a failure.
+
+To exercise downloads against a local HTTP fixture without downloading large models:
+
+```powershell
+cargo test --test downloads -- --test-threads=1
+```
+
 ## Packaging
 
 ```bash
@@ -33,5 +52,19 @@ nsh package --target macos --arch arm64 --out dist
 # Windows (.exe + .zip)
 nsh package --target windows --out dist
 ```
+
+For a Windows x64 installer with per-user installation, Start Menu shortcuts
+and an uninstaller, install NSIS and run:
+
+```powershell
+./scripts/package-windows.ps1
+```
+
+The script runs the download/process tests as a GUI executable, checks the app,
+builds the release package, rejects console executables, and creates
+`dist/windows/Subra-1.0.0-windows-x64-Setup.exe`, a portable ZIP and SHA-256
+checksums. Supply `-NsisPath` if `makensis.exe` is not installed in a standard
+location. Shortcuts launch `Subra.exe` directly; no terminal launcher is used.
+Uninstalling retains settings, video libraries and downloaded models.
 
 Pushing a `v*` tag triggers [GitHub Actions](.github/workflows/release.yml) to automatically build and publish macOS (`arm64`) and Windows (`x64`) release archives to GitHub Releases.

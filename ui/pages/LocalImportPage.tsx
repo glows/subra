@@ -1,5 +1,6 @@
 import { Scroll, Text, View } from "nsh";
 import { Button } from "nsh/base";
+import { Icon } from "../components/Icon";
 import {
   CardDivider,
   HelperText,
@@ -17,6 +18,7 @@ import {
   settings,
   videos,
 } from "../store";
+import { t } from "../i18n";
 import { palette } from "../theme";
 
 export function LocalImportPage() {
@@ -42,7 +44,7 @@ export function LocalImportPage() {
             marginBottom: 14,
           }}
         >
-          Local Import
+          {t("import.title")}
         </Text>
 
         {/* Primary Import Dropzone Card */}
@@ -64,7 +66,7 @@ export function LocalImportPage() {
               marginBottom: 4,
             }}
           >
-            <Text style={{ color: palette.amber, fontSize: 22 }}>⇩</Text>
+            <Icon name="download" size={24} color={palette.amber} />
           </View>
           <Text
             style={{
@@ -73,7 +75,7 @@ export function LocalImportPage() {
               fontWeight: "600",
             }}
           >
-            Import Videos into Subra Library
+            {t("import.cardTitle")}
           </Text>
           <Text
             style={{
@@ -84,9 +86,7 @@ export function LocalImportPage() {
               maxWidth: 460,
             }}
           >
-            Select MP4, MOV, MKV, WebM, or M4V files. Subra copies each video
-            into its own library folder, extracts a cover thumbnail with FFmpeg,
-            and automatically picks up matching .srt / .vtt subtitle files.
+            {t("import.cardDesc")}
           </Text>
 
           <View
@@ -115,11 +115,13 @@ export function LocalImportPage() {
               <Text
                 style={{ color: "#1B160C", fontSize: 13, fontWeight: "700" }}
               >
-                {importingVideos() ? "Importing..." : "Choose Video Files..."}
+                {importingVideos()
+                  ? t("videos.importing")
+                  : t("import.chooseFiles")}
               </Text>
             </Button>
             <SubraButton
-              label="Reveal Library"
+              label={t("import.revealLibrary")}
               onPress={() => {
                 void revealLibraryFolder();
               }}
@@ -127,12 +129,16 @@ export function LocalImportPage() {
           </View>
         </SettingsCard>
 
-        <HelperText text={`Target Library: ${settings().libraryPath}`} />
+        <HelperText
+          text={t("import.targetLibrary", { path: settings().libraryPath })}
+        />
 
         {/* Recently Imported Local Videos */}
         {localVideos().length > 0 ? (
           <View>
-            <SectionTitle title={`Imported Local Videos (${localVideos().length})`} />
+            <SectionTitle
+              title={t("import.importedList", { count: localVideos().length })}
+            />
             <SettingsCard>
               {localVideos().map((item, idx) => (
                 <View>

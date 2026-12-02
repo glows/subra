@@ -2,6 +2,7 @@ import { Text, View } from "nsh";
 import { Button, Select, type SelectItem, Switch } from "nsh/base";
 import type { JSX } from "nsh/jsx-runtime";
 import { palette } from "../theme";
+import { Icon, type IconName } from "./Icon";
 
 export function SectionTitle(props: { title: string; marginTop?: number }) {
   return (
@@ -142,6 +143,7 @@ export function SubraSwitch(props: {
 
 export function SubraButton(props: {
   label: string;
+  icon?: IconName;
   onPress?: () => void;
   disabled?: boolean;
   testID?: string;
@@ -152,6 +154,8 @@ export function SubraButton(props: {
       disabled={props.disabled}
       onPress={props.onPress}
       style={{
+        flexDirection: "row",
+        gap: 6,
         backgroundColor: props.disabled
           ? palette.buttonDisabledBg
           : palette.buttonBg,
@@ -164,6 +168,13 @@ export function SubraButton(props: {
         justifyContent: "center",
       }}
     >
+      {props.icon ? (
+        <Icon
+          name={props.icon}
+          size={13}
+          color={props.disabled ? palette.textMuted : palette.textSecondary}
+        />
+      ) : null}
       <Text
         style={{
           color: props.disabled ? palette.textMuted : palette.textPrimary,
@@ -238,7 +249,7 @@ export function SubraSelect(props: {
               justifyContent: "center",
             }}
           >
-            <Text style={{ color: palette.textSecondary, fontSize: 10 }}>↕</Text>
+            <Icon name="chevrons-up-down" size={11} color={palette.textSecondary} />
           </View>
         </View>
       }

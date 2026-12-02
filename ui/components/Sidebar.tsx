@@ -1,6 +1,7 @@
 import { Image, Text, View } from "nsh";
 import { titleBar } from "nsh/desktop";
 import appIcon from "../../assets/icon.png";
+import { t } from "../i18n";
 import {
   activeRoute,
   closeVideo,
@@ -10,10 +11,11 @@ import {
 } from "../store";
 import { palette } from "../theme";
 import type { NavRoute } from "../types";
+import { Icon, type IconName } from "./Icon";
 
 interface NavItemProps {
   route: NavRoute;
-  icon: string;
+  icon: IconName;
   label: string;
   badge?: string;
 }
@@ -49,16 +51,13 @@ function NavItem(props: NavItemProps) {
           pointerEvents: "none",
         }}
       >
-        <Text
-          style={{
-            color: isActive() ? palette.amber : palette.textSecondary,
-            fontSize: 13,
-            width: 16,
-            textAlign: "center",
-          }}
-        >
-          {props.icon}
-        </Text>
+        <View style={{ width: 16, alignItems: "center", justifyContent: "center" }}>
+          <Icon
+            name={props.icon}
+            size={15}
+            color={isActive() ? palette.amber : palette.textSecondary}
+          />
+        </View>
         <Text
           style={{
             color: isActive() ? palette.textPrimary : "#CFCFCA",
@@ -171,51 +170,45 @@ export function Sidebar() {
                   fontWeight: "600",
                 }}
               >
-                Subra Library
+                {t("sidebar.libraryTitle")}
               </Text>
               <Text style={{ color: palette.textMuted, fontSize: 11 }}>
-                {`${videos().length} ${videos().length === 1 ? "video" : "videos"}`}
+                {videos().length === 1
+                  ? t("sidebar.videoCountOne")
+                  : t("sidebar.videoCountMany", { count: videos().length })}
               </Text>
             </View>
           </View>
-          <Text
-            style={{
-              color: palette.textMuted,
-              fontSize: 11,
-              pointerEvents: "none",
-            }}
-          >
-            ↕
-          </Text>
+          <Icon name="chevrons-up-down" size={14} color={palette.textMuted} />
         </View>
 
         {/* Videos */}
-        <SidebarSection label="Videos" />
+        <SidebarSection label={t("sidebar.section.videos")} />
         <View style={{ gap: 2 }}>
           <NavItem
             route="all-videos"
-            icon="▤"
-            label="All Videos"
+            icon="film"
+            label={t("nav.allVideos")}
             badge={String(videos().length)}
           />
-          <NavItem route="browse" icon="◎" label="Browse" />
+          <NavItem route="browse" icon="compass" label={t("nav.browse")} />
         </View>
 
         {/* Sources */}
-        <SidebarSection label="Sources" />
+        <SidebarSection label={t("sidebar.section.sources")} />
         <View style={{ gap: 2 }}>
-          <NavItem route="youtube" icon="▶" label="YouTube" />
-          <NavItem route="x" icon="𝕏" label="X" />
-          <NavItem route="local-import" icon="⇩" label="Local Import" />
+          <NavItem route="youtube" icon="youtube" label={t("nav.youtube")} />
+          <NavItem route="x" icon="x-social" label={t("nav.x")} />
+          <NavItem route="local-import" icon="download" label={t("nav.localImport")} />
         </View>
 
         {/* Settings */}
-        <SidebarSection label="Settings" />
+        <SidebarSection label={t("sidebar.section.settings")} />
         <View style={{ gap: 2 }}>
-          <NavItem route="settings-general" icon="⚙" label="General" />
-          <NavItem route="settings-speech" icon="ılı" label="Speech Recognition" />
-          <NavItem route="settings-ai" icon="✦" label="AI Providers" />
-          <NavItem route="settings-translation" icon="文" label="Translation" />
+          <NavItem route="settings-general" icon="settings" label={t("nav.general")} />
+          <NavItem route="settings-speech" icon="waveform" label={t("nav.speech")} />
+          <NavItem route="settings-ai" icon="sparkles" label={t("nav.ai")} />
+          <NavItem route="settings-translation" icon="languages" label={t("nav.translation")} />
         </View>
       </View>
 
@@ -223,7 +216,7 @@ export function Sidebar() {
       <View
         testID="send-feedback"
         desktop={{ windowDrag: false }}
-        onPress={() => showToast("Feedback composer ready in a future release")}
+        onPress={() => showToast(t("toast.feedbackSoon"), "info")}
         style={{
           flexDirection: "row",
           alignItems: "center",
@@ -239,15 +232,7 @@ export function Sidebar() {
           cursor: "pointer",
         }}
       >
-        <Text
-          style={{
-            color: palette.textSecondary,
-            fontSize: 14,
-            pointerEvents: "none",
-          }}
-        >
-          ✉
-        </Text>
+        <Icon name="mail" size={16} color={palette.textSecondary} />
         <View style={{ gap: 1, pointerEvents: "none" }}>
           <Text
             style={{
@@ -256,10 +241,10 @@ export function Sidebar() {
               fontWeight: "600",
             }}
           >
-            Send Feedback
+            {t("sidebar.feedbackTitle")}
           </Text>
           <Text style={{ color: palette.textMuted, fontSize: 11 }}>
-            Write to the developer
+            {t("sidebar.feedbackSub")}
           </Text>
         </View>
       </View>

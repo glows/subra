@@ -1,4 +1,7 @@
 import { mount, Text, View } from "nsh";
+import { Toast, ToastStack } from "nsh/base";
+import { Application, Window } from "nsh/desktop";
+import { Icon } from "./ui/components/Icon";
 import { PlaceholderPage } from "./ui/components/PlaceholderPage";
 import { Sidebar } from "./ui/components/Sidebar";
 import { AiProvidersSettings } from "./ui/pages/AiProvidersSettings";
@@ -14,13 +17,21 @@ import {
   activeVideoId,
   closeVideo,
   dismissedSetupBanner,
+  dismissNewestToast,
+  dismissToast,
   installAllMissingComponents,
   installingComponentId,
+  downloadingModelId,
+  setupBatchRunning,
+  setupBatchProgress,
   missingComponents,
-  statusToast,
+  toastStackExpanded,
+  toasts,
+  type ToastTone,
   videos,
 } from "./ui/store";
 import { palette } from "./ui/theme";
+import { t } from "./ui/i18n";
 
 function MissingComponentsBanner() {
   return (
@@ -43,14 +54,16 @@ function MissingComponentsBanner() {
           }}
         >
           <Text style={{ flex: 1, color: "#F6D5A1", fontSize: 12.5 }}>
-            {`Missing required components: ${missingComponents()
-              .map((c) => c.name)
-              .join(", ")}`}
+            {t("banner.missingComponents", {
+              names: missingComponents()
+                .map((c) => c.name)
+                .join(", "),
+            })}
           </Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <View
               onPress={() => {
-                if (!installingComponentId()) {
+                if (!installingComponentId() && !setupBatchRunning() && !downloadingModelId()) {
                   void installAllMissingComponents();
                 }
               }}
@@ -65,7 +78,11 @@ function MissingComponentsBanner() {
               }}
             >
               <Text style={{ color: "#1B160C", fontSize: 12, fontWeight: "700" }}>
-                {installingComponentId() ? "Installing..." : "Install All"}
+                {setupBatchProgress()
+                  ? `${setupBatchProgress()!.current}/${setupBatchProgress()!.total} · ${setupBatchProgress()!.name}`
+                  : installingComponentId() || downloadingModelId()
+                    ? t("banner.installing")
+                    : t("banner.installAll")}
               </Text>
             </View>
             <View
@@ -84,14 +101,14 @@ function MissingComponentsBanner() {
               }}
             >
               <Text style={{ color: palette.textPrimary, fontSize: 12 }}>
-                Settings
+                {t("banner.settings")}
               </Text>
             </View>
             <View
               onPress={() => dismissedSetupBanner.set(true)}
               style={{ padding: 4, cursor: "pointer" }}
             >
-              <Text style={{ color: "#C9A56C", fontSize: 12 }}>✕</Text>
+              <Icon name="x" size={13} color="#C9A56C" />
             </View>
           </View>
         </View>
@@ -106,6 +123,19 @@ function ActivePlayerSlot() {
   return found ? <VideoPlayerPage video={found} /> : null;
 }
 
+function toastAccent(tone: ToastTone): { dot: string; border: string; bg: string } {
+  switch (tone) {
+    case "success":
+      return { dot: "#4ADE80", border: "#2F4A36", bg: "#1E2620" };
+    case "warning":
+      return { dot: palette.amber, border: "#523B1D", bg: "#292319" };
+    case "error":
+      return { dot: "#F87171", border: "#5A2A2A", bg: "#2B1E1E" };
+    default:
+      return { dot: "#93C5FD", border: "#40443E", bg: "#262925" };
+  }
+}
+
 function ToastOverlay() {
   return (
     <View
@@ -113,73 +143,132 @@ function ToastOverlay() {
         position: "absolute",
         right: 20,
         bottom: 20,
-        pointerEvents: "none",
+        width: 340,
       }}
     >
-      {statusToast() ? (
-        <View
-          style={{
-            backgroundColor: "#2C2F2B",
-            borderColor: "#40443E",
-            borderWidth: 1,
-            borderRadius: 9,
-            paddingLeft: 14,
-            paddingRight: 14,
-            paddingTop: 9,
-            paddingBottom: 9,
-          }}
-        >
-          <Text style={{ color: palette.textPrimary, fontSize: 12.5 }}>
-            {statusToast()}
-          </Text>
-        </View>
-      ) : null}
+      <ToastStack
+        placement="bottomRight"
+        closeOnEscape
+        onExpandedChange={({ expanded }) => toastStackExpanded.set(expanded)}
+        onCancel={() => dismissNewestToast()}
+        style={{ width: 340 }}
+      >
+        {toasts().map((item) => {
+          const accent = toastAccent(item.tone);
+          return (
+            <Toast
+              transitionStatus={item.status}
+              swipeDirection="right"
+              accessibilityLabel={item.message}
+              onDismissRequest={() => dismissToast(item.id)}
+              class="transition-all duration-200"
+              startingClass="opacity-0 translate-y-2"
+              endingClass="opacity-0 translate-x-6"
+              swipingClass="transition-none"
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 10,
+                backgroundColor: accent.bg,
+                borderColor: accent.border,
+                borderWidth: 1,
+                borderRadius: 10,
+                paddingLeft: 13,
+                paddingRight: 11,
+                paddingTop: 10,
+                paddingBottom: 10,
+              }}
+            >
+              <View
+                style={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: 4,
+                  backgroundColor: accent.dot,
+                }}
+              />
+              <Text
+                style={{
+                  flex: 1,
+                  color: palette.textPrimary,
+                  fontSize: 12.5,
+                  lineHeight: 17,
+                }}
+              >
+                {item.message}
+              </Text>
+              <View
+                onPress={() => dismissToast(item.id)}
+                style={{ padding: 3, cursor: "pointer" }}
+              >
+                <Icon name="x" size={12} color={palette.textMuted} />
+              </View>
+            </Toast>
+          );
+        })}
+      </ToastStack>
     </View>
   );
 }
 
 function App() {
   return (
-    <View
-      style={{
-        flex: 1,
-        flexDirection: "row",
-        backgroundColor: palette.mainBg,
+    <Window
+      id="main"
+      title="Subra"
+      defaultSize={{ width: 1180, height: 760 }}
+      minSize={{ width: 920, height: 600 }}
+      defaultPosition="center"
+      restoreBounds
+      ref={(win) => {
+        win.show();
+        win.focus();
+      }}
+      onOpenChange={({ open }) => {
+        if (!open) Application.quit();
       }}
     >
-      <Sidebar />
-      <View style={{ flex: 1, position: "relative" }}>
-        <MissingComponentsBanner />
-        <View style={{ flex: 1 }}>
-          {activeVideoId() ? (
-            <ActivePlayerSlot />
-          ) : activeRoute() === "all-videos" ? (
-            <AllVideosPage />
-          ) : activeRoute() === "local-import" ? (
-            <LocalImportPage />
-          ) : activeRoute() === "settings-general" ? (
-            <GeneralSettings />
-          ) : activeRoute() === "settings-speech" ? (
-            <SpeechSettings />
-          ) : activeRoute() === "settings-ai" ? (
-            <AiProvidersSettings />
-          ) : activeRoute() === "settings-translation" ? (
-            <TranslationSettings />
-          ) : activeRoute() === "browse" ? (
-            <PlaceholderPage
-              title="Browse"
-              subtitle="Explore and filter transcribed videos, subtitle segments, and saved bookmarks across your library."
-              nextMilestone="Milestone C · Full-Text Subtitle Search"
-            />
-          ) : activeRoute() === "youtube" ? (
-            <SourceDownloadPage source="youtube" />
-          ) : (
-            <SourceDownloadPage source="x" />
-          )}
+      <View
+        style={{
+          flex: 1,
+          flexDirection: "row",
+          backgroundColor: palette.mainBg,
+        }}
+      >
+        <Sidebar />
+        <View style={{ flex: 1, position: "relative" }}>
+          <MissingComponentsBanner />
+          <View style={{ flex: 1 }}>
+            {activeVideoId() ? (
+              <ActivePlayerSlot />
+            ) : activeRoute() === "all-videos" ? (
+              <AllVideosPage />
+            ) : activeRoute() === "local-import" ? (
+              <LocalImportPage />
+            ) : activeRoute() === "settings-general" ? (
+              <GeneralSettings />
+            ) : activeRoute() === "settings-speech" ? (
+              <SpeechSettings />
+            ) : activeRoute() === "settings-ai" ? (
+              <AiProvidersSettings />
+            ) : activeRoute() === "settings-translation" ? (
+              <TranslationSettings />
+            ) : activeRoute() === "browse" ? (
+              <PlaceholderPage
+                title={t("nav.browse")}
+                subtitle={t("browse.subtitle")}
+                nextMilestone="Milestone C · Full-Text Subtitle Search"
+              />
+            ) : activeRoute() === "youtube" ? (
+              <SourceDownloadPage source="youtube" />
+            ) : (
+              <SourceDownloadPage source="x" />
+            )}
+          </View>
+          <ToastOverlay />
         </View>
-        <ToastOverlay />
       </View>
-    </View>
+    </Window>
   );
 }
 

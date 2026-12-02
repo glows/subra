@@ -1,5 +1,6 @@
 import { Scroll, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
+import { ProviderIcon } from "../components/ProviderIcon";
 import {
   CardDivider,
   HelperText,
@@ -10,7 +11,14 @@ import {
   SubraSelect,
   SubraSwitch,
 } from "../components/SettingsRow";
-import { settings, showToast, updateProvider, updateSettings } from "../store";
+import {
+  currentPlatform,
+  settings,
+  showToast,
+  updateProvider,
+  updateSettings,
+} from "../store";
+import { errorText, t } from "../i18n";
 import { palette } from "../theme";
 import type { AiProviderConfig, ProviderGroup } from "../types";
 
@@ -37,7 +45,7 @@ export function AiProvidersSettings() {
   const testConnection = async () => {
     const p = selectedProvider();
     if (!p.baseUrl.trim()) {
-      showToast("Please enter a Base URL first");
+      showToast(t("toast.enterBaseUrl"), "warning");
       return;
     }
     testing.set(true);
@@ -54,12 +62,18 @@ export function AiProvidersSettings() {
       const res = await fetch(url, { method: "GET", headers });
       const elapsed = Date.now() - start;
       if (res.ok) {
-        showToast(`Connected to ${p.name} (${elapsed} ms)`);
+        showToast(
+          t("toast.connectedProvider", { name: p.name, ms: elapsed }),
+          "success",
+        );
       } else {
-        showToast(`${p.name} responded HTTP ${res.status} (${elapsed} ms)`);
+        showToast(
+          t("toast.providerStatus", { name: p.name, status: res.status, ms: elapsed }),
+          "warning",
+        );
       }
     } catch (err) {
-      showToast(`Connection failed: ${String(err)}`);
+      showToast(t("toast.connectionFailed", { error: errorText(err) }), "error");
     } finally {
       testing.set(false);
     }
@@ -117,7 +131,13 @@ export function AiProvidersSettings() {
                   marginBottom: 6,
                 }}
               >
-                {group}
+                {group === "Cloud"
+                  ? t("ai.group.cloud")
+                  : group === "Other"
+                    ? t("ai.group.other")
+                    : currentPlatform !== "macos"
+                      ? t("ai.group.local")
+                      : t("ai.group.thisMac")}
               </Text>
               <View style={{ gap: 2 }}>
                 {items.map((provider) => {
@@ -151,26 +171,12 @@ export function AiProvidersSettings() {
                           gap: 9,
                         }}
                       >
-                        <View
-                          style={{
-                            width: 22,
-                            height: 22,
-                            borderRadius: 6,
-                            backgroundColor: provider.badgeColor,
-                            alignItems: "center",
-                            justifyContent: "center",
-                          }}
-                        >
-                          <Text
-                            style={{
-                              color: "#FFFFFF",
-                              fontSize: 9.5,
-                              fontWeight: "700",
-                            }}
-                          >
-                            {provider.badgeText}
-                          </Text>
-                        </View>
+                        <ProviderIcon
+                          id={provider.id}
+                          badgeText={provider.badgeText}
+                          badgeColor={provider.badgeColor}
+                          size={24}
+                        />
                         <Text
                           style={{
                             color: isSelected
@@ -225,26 +231,12 @@ export function AiProvidersSettings() {
               }}
             >
               <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-                <View
-                  style={{
-                    width: 38,
-                    height: 38,
-                    borderRadius: 10,
-                    backgroundColor: selectedProvider().badgeColor,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: "#FFFFFF",
-                      fontSize: 13,
-                      fontWeight: "700",
-                    }}
-                  >
-                    {selectedProvider().badgeText}
-                  </Text>
-                </View>
+                <ProviderIcon
+                  id={selectedProvider().id}
+                  badgeText={selectedProvider().badgeText}
+                  badgeColor={selectedProvider().badgeColor}
+                  size={40}
+                />
                 <View style={{ gap: 2 }}>
                   <Text
                     style={{
@@ -272,12 +264,12 @@ export function AiProvidersSettings() {
           </SettingsCard>
 
           {/* Connection */}
-          <SectionTitle title="Connection" />
+          <SectionTitle title={t("ai.section.connection")} />
           <SettingsCard>
             {/* Base URL */}
             <SettingsRow
-              label="Base URL"
-              description="Any service compatible with OpenAI Chat Completions works, such as One API, New API, vLLM, or an internal company gateway."
+              label={t("ai.baseUrl")}
+              description={t("ai.baseUrlDesc")}
               right={
                 <Input
                   testID="provider-base-url"
@@ -301,7 +293,7 @@ export function AiProvidersSettings() {
 
             {/* API Key */}
             <SettingsRow
-              label="API Key"
+              label={t("ai.apiKey")}
               right={
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                   <Input
@@ -337,7 +329,7 @@ export function AiProvidersSettings() {
 
             {/* Model */}
             <SettingsRow
-              label="Model"
+              label={t("ai.model")}
               right={
                 <SubraSelect
                   value={selectedProvider().model}
@@ -345,7 +337,7 @@ export function AiProvidersSettings() {
                     value: m,
                     title: m,
                   }))}
-                  accessibilityLabel="Model"
+                  accessibilityLabel={t("ai.model")}
                   minWidth={220}
                   onChange={(value) =>
                     updateProvider(selectedProvider().id, { model: value })
@@ -357,13 +349,13 @@ export function AiProvidersSettings() {
 
             {/* Reasoning Effort */}
             <SettingsRow
-              label="Reasoning Effort"
-              description='Translation usually doesn’t need deep reasoning. Choose "Off" or "Low" for speed and lower cost.'
+              label={t("ai.reasoningEffort")}
+              description={t("ai.reasoningEffortDesc")}
               right={
                 <SubraSelect
                   value={selectedProvider().reasoningEffort}
                   items={REASONING_ITEMS}
-                  accessibilityLabel="Reasoning Effort"
+                  accessibilityLabel={t("ai.reasoningEffort")}
                   minWidth={110}
                   onChange={(value) =>
                     updateProvider(selectedProvider().id, {
@@ -377,8 +369,8 @@ export function AiProvidersSettings() {
 
             {/* Max Concurrency */}
             <SettingsRow
-              label="Max Concurrency"
-              description='If you see "too many requests" or 429 errors, lower the max concurrency.'
+              label={t("ai.maxConcurrency")}
+              description={t("ai.maxConcurrencyDesc")}
               right={
                 <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                   <Text
@@ -446,11 +438,11 @@ export function AiProvidersSettings() {
 
             {/* Connection Test */}
             <SettingsRow
-              label="Connection"
+              label={t("ai.connectionLabel")}
               right={
                 <SubraButton
                   testID="test-connection-btn"
-                  label={testing() ? "Testing..." : "Test"}
+                  label={testing() ? t("ai.testing") : t("ai.testBtn")}
                   disabled={testing()}
                   onPress={() => {
                     void testConnection();
@@ -461,7 +453,7 @@ export function AiProvidersSettings() {
           </SettingsCard>
 
           {/* Custom Headers */}
-          <SectionTitle title="Custom Headers" />
+          <SectionTitle title={t("ai.customHeaders")} />
           <SettingsCard>
             {selectedProvider().customHeaders.map((header, idx) => (
               <View>
@@ -478,7 +470,7 @@ export function AiProvidersSettings() {
                 >
                   <Input
                     value={header.key}
-                    placeholder="Header-Name"
+                    placeholder={t("ai.headerNamePlaceholder")}
                     onChange={({ value }) => updateHeader(idx, "key", value)}
                     style={{
                       flex: 1,
@@ -496,7 +488,7 @@ export function AiProvidersSettings() {
                   />
                   <Input
                     value={header.value}
-                    placeholder="Value"
+                    placeholder={t("ai.headerValuePlaceholder")}
                     onChange={({ value }) => updateHeader(idx, "value", value)}
                     style={{
                       flex: 1,
@@ -542,11 +534,11 @@ export function AiProvidersSettings() {
                 +
               </Text>
               <Text style={{ color: palette.textSecondary, fontSize: 13 }}>
-                Add Header
+                {t("ai.addHeader")}
               </Text>
             </Button>
           </SettingsCard>
-          <HelperText text="Sent with every request. A header with the same name overrides the default auth header. Stored securely in app settings." />
+          <HelperText text={t("ai.headersHelper")} />
         </View>
       </Scroll>
     </View>

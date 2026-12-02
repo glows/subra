@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::process::background_command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use nsh_core::{
@@ -67,11 +67,16 @@ pub(crate) fn now_ms() -> u64 {
     }
 }
 
-fn path_to_file_url(path: &Path) -> String {
+pub(crate) fn path_to_file_url(path: &Path) -> String {
     let raw = path.to_string_lossy();
-    let mut encoded = String::with_capacity(raw.len() + 16);
-    encoded.push_str("file://");
-    for ch in raw.chars() {
+    let normalized = raw.replace('\\', "/");
+    let mut encoded = String::with_capacity(normalized.len() + 16);
+    if normalized.starts_with('/') {
+        encoded.push_str("file://");
+    } else {
+        encoded.push_str("file:///");
+    }
+    for ch in normalized.chars() {
         match ch {
             ' ' => encoded.push_str("%20"),
             '#' => encoded.push_str("%23"),
@@ -81,6 +86,39 @@ fn path_to_file_url(path: &Path) -> String {
         }
     }
     encoded
+}
+
+pub(crate) fn safe_video_folder(library_path: &str, video_id: &str) -> Option<PathBuf> {
+    let trimmed = video_id.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+    {
+        return None;
+    }
+    Some(expand_tilde(library_path).join(trimmed))
+}
+
+pub(crate) fn update_item_subtitle_file(folder: &Path, subtitle_name: &str) {
+    let item_json = folder.join("item.json");
+    let Ok(raw) = fs::read_to_string(&item_json) else {
+        return;
+    };
+    let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return;
+    };
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert(
+            "subtitleFile".to_owned(),
+            serde_json::Value::String(subtitle_name.to_owned()),
+        );
+        if let Ok(pretty) = serde_json::to_string_pretty(&val) {
+            let _ = crate::atomic_write(&item_json, pretty.as_bytes());
+        }
+    }
 }
 
 pub(crate) fn sanitize_slug(name: &str) -> String {
@@ -114,7 +152,7 @@ pub(crate) fn probe_media(video_path: &Path) -> (f64, u32, u32) {
         let ffprobe_bin = crate::resolve_binary_with_source("ffprobe")
             .map(|(p, _)| p)
             .unwrap_or_else(|| PathBuf::from(crate::bin_name("ffprobe")));
-        let output = Command::new(&ffprobe_bin)
+        let output = background_command(&ffprobe_bin)
             .args([
                 "-v",
                 "quiet",
@@ -170,7 +208,7 @@ fn extract_cover(video_path: &Path, cover_path: &Path) -> bool {
             .map(|(p, _)| p)
             .unwrap_or_else(|| PathBuf::from(crate::bin_name("ffmpeg")));
         let try_at = |ts: &str| {
-            Command::new(&ffmpeg_bin)
+            background_command(&ffmpeg_bin)
                 .args(["-y", "-ss", ts, "-i"])
                 .arg(video_path)
                 .args(["-frames:v", "1", "-vf", "scale=640:-1", "-q:v", "4"])
@@ -354,8 +392,51 @@ fn parse_timestamp(ts: &str) -> Option<f64> {
     }
 }
 
+fn strip_subtitle_tags(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut in_tag = false;
+    for ch in input.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out.trim().to_owned()
+}
+
+fn contains_cjk(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(
+            c as u32,
+            0x3040..=0x30FF // Hiragana & Katakana
+                | 0x3400..=0x4DBF // CJK Ext A
+                | 0x4E00..=0x9FFF // CJK Unified
+                | 0xAC00..=0xD7AF // Hangul
+        )
+    })
+}
+
+fn looks_like_wrapped_continuation(first: &str, second: &str) -> bool {
+    if contains_cjk(first) != contains_cjk(second) {
+        return false;
+    }
+    let last_char = first.trim_end().chars().last();
+    let ends_sentence = matches!(last_char, Some('.' | '!' | '?' | '。' | '！' | '？' | '"' | '”'));
+    let starts_lowercase = second
+        .trim_start()
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_lowercase());
+    !ends_sentence && starts_lowercase
+}
+
 fn parse_srt_or_vtt(content: &str) -> Vec<SubtitleCue> {
-    let normalized = content.replace("\r\n", "\n").replace('\r', "\n");
+    let normalized = content
+        .trim_start_matches('\u{feff}')
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
     let mut cues = Vec::new();
     for block in normalized.split("\n\n") {
         let lines: Vec<&str> = block
@@ -363,7 +444,12 @@ fn parse_srt_or_vtt(content: &str) -> Vec<SubtitleCue> {
             .map(str::trim)
             .filter(|l| !l.is_empty())
             .collect();
-        if lines.is_empty() || lines[0].starts_with("WEBVTT") {
+        if lines.is_empty()
+            || lines[0].starts_with("WEBVTT")
+            || lines[0].starts_with("NOTE")
+            || lines[0].starts_with("STYLE")
+            || lines[0].starts_with("REGION")
+        {
             continue;
         }
         let time_idx = lines.iter().position(|l| l.contains("-->"));
@@ -383,14 +469,22 @@ fn parse_srt_or_vtt(content: &str) -> Vec<SubtitleCue> {
         else {
             continue;
         };
-        let text_lines = &lines[t_idx + 1..];
+        let text_lines: Vec<String> = lines[t_idx + 1..]
+            .iter()
+            .map(|l| strip_subtitle_tags(l))
+            .filter(|l| !l.is_empty())
+            .collect();
         if text_lines.is_empty() {
             continue;
         }
         let (text, translation) = if text_lines.len() >= 2 {
-            (text_lines[0].to_owned(), text_lines[1..].join(" "))
+            if looks_like_wrapped_continuation(&text_lines[0], &text_lines[1]) {
+                (text_lines.join(" "), String::new())
+            } else {
+                (text_lines[0].clone(), text_lines[1..].join(" "))
+            }
         } else {
-            (text_lines[0].to_owned(), String::new())
+            (text_lines[0].clone(), String::new())
         };
         cues.push(SubtitleCue {
             index: cues.len() + 1,
@@ -489,7 +583,9 @@ impl SubraLibrary {
 
     /// Loads and parses subtitles (`subtitles.srt` or `subtitles.vtt`) for a video item.
     pub fn load_subtitles(library_path: String, video_id: String) -> String {
-        let folder = expand_tilde(&library_path).join(&video_id);
+        let Some(folder) = safe_video_folder(&library_path, &video_id) else {
+            return "[]".to_owned();
+        };
         let candidates = [folder.join("subtitles.srt"), folder.join("subtitles.vtt")];
         for path in candidates {
             if let Ok(raw) = fs::read_to_string(&path) {
@@ -506,9 +602,10 @@ impl SubraLibrary {
         video_id: String,
         position_secs: f64,
     ) -> bool {
-        let item_json = expand_tilde(&library_path)
-            .join(&video_id)
-            .join("item.json");
+        let Some(folder) = safe_video_folder(&library_path, &video_id) else {
+            return false;
+        };
+        let item_json = folder.join("item.json");
         let Ok(raw) = fs::read_to_string(&item_json) else {
             return false;
         };
@@ -519,12 +616,14 @@ impl SubraLibrary {
         let Ok(next) = serde_json::to_string_pretty(&item) else {
             return false;
         };
-        fs::write(item_json, next).is_ok()
+        crate::atomic_write(&item_json, next.as_bytes()).is_ok()
     }
 
     /// Deletes a video folder from the library (moving to Trash when available).
     pub async fn delete_video(library_path: String, video_id: String) -> bool {
-        let folder: PathBuf = expand_tilde(&library_path).join(&video_id);
+        let Some(folder) = safe_video_folder(&library_path, &video_id) else {
+            return false;
+        };
         if !folder.exists() {
             return false;
         }
@@ -536,11 +635,47 @@ impl SubraLibrary {
 
     /// Reveals a video's folder in Finder / File Explorer.
     pub async fn reveal_video_folder(library_path: String, video_id: String) -> bool {
-        let folder = expand_tilde(&library_path).join(&video_id);
+        let Some(folder) = safe_video_folder(&library_path, &video_id) else {
+            return false;
+        };
         if folder.exists() {
             reveal_path(folder).await.is_ok()
         } else {
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_url_handles_windows_and_posix_paths() {
+        let win = path_to_file_url(Path::new(r"C:\Users\PC\Videos\my video #1.mp4"));
+        assert_eq!(win, "file:///C:/Users/PC/Videos/my%20video%20%231.mp4");
+
+        let posix = path_to_file_url(Path::new("/Users/test/Movies/demo.mp4"));
+        assert_eq!(posix, "file:///Users/test/Movies/demo.mp4");
+    }
+
+    #[test]
+    fn safe_video_folder_rejects_traversal() {
+        assert!(safe_video_folder("/lib", "").is_none());
+        assert!(safe_video_folder("/lib", "..").is_none());
+        assert!(safe_video_folder("/lib", "../secret").is_none());
+        assert!(safe_video_folder("/lib", r"a\b").is_none());
+        assert!(safe_video_folder("/lib", "my-video-123").is_some());
+    }
+
+    #[test]
+    fn parse_vtt_strips_tags_and_merges_wrapped_lines() {
+        let vtt = "\u{feff}WEBVTT\n\nNOTE ignore this\n\n00:00:01.000 --> 00:00:03.500 align:start\n<i>Hello world and</i>\n<c>welcome to Subra.</c>\n\n00:00:04.000 --> 00:00:06.000\nHello world.\n你好世界。\n";
+        let cues = parse_srt_or_vtt(vtt);
+        assert_eq!(cues.len(), 2);
+        assert_eq!(cues[0].text, "Hello world and welcome to Subra.");
+        assert_eq!(cues[0].translation, "");
+        assert_eq!(cues[1].text, "Hello world.");
+        assert_eq!(cues[1].translation, "你好世界。");
     }
 }

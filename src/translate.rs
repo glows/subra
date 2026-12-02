@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 
 use nsh_core::{
     file_dialog::{FileFilter, SaveDialog},
@@ -10,18 +11,32 @@ use nsh_core::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{app_support_dir, expand_tilde};
+use crate::app_support_dir;
+use crate::library::{safe_video_folder, update_item_subtitle_file};
 
 fn cache_file_path() -> PathBuf {
     app_support_dir().join("translation_cache.json")
 }
 
-fn load_cache_map() -> HashMap<String, String> {
+fn cache_store() -> &'static Mutex<Option<HashMap<String, String>>> {
+    static CACHE: OnceLock<Mutex<Option<HashMap<String, String>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn read_cache_from_disk() -> HashMap<String, String> {
     let path = cache_file_path();
     let Ok(raw) = fs::read_to_string(&path) else {
         return HashMap::new();
     };
     serde_json::from_str(&raw).unwrap_or_default()
+}
+
+fn with_cache<R>(f: impl FnOnce(&mut HashMap<String, String>) -> R) -> R {
+    let mut guard = cache_store()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let map = guard.get_or_insert_with(read_cache_from_disk);
+    f(map)
 }
 
 #[derive(Serialize)]
@@ -182,13 +197,14 @@ pub struct SubraTranslate;
 impl SubraTranslate {
     /// Returns JSON `{ sentences, bytes }` for the on-disk translation cache.
     pub fn cache_stats() -> String {
-        let map = load_cache_map();
-        serde_json::to_string(&current_stats(&map))
+        let stats = with_cache(|map| current_stats(map));
+        serde_json::to_string(&stats)
             .unwrap_or_else(|_| r#"{"sentences":0,"bytes":0}"#.to_owned())
     }
 
     /// Clears the on-disk translation cache.
     pub fn clear_cache() -> bool {
+        with_cache(|map| map.clear());
         let path = cache_file_path();
         if path.exists() {
             fs::remove_file(&path).is_ok()
@@ -203,13 +219,15 @@ impl SubraTranslate {
         if keys.is_empty() {
             return "{}".to_owned();
         }
-        let map = load_cache_map();
-        let mut hits = HashMap::new();
-        for key in keys {
-            if let Some(val) = map.get(&key) {
-                hits.insert(key, val.clone());
+        let hits = with_cache(|map| {
+            let mut hits = HashMap::new();
+            for key in keys {
+                if let Some(val) = map.get(&key) {
+                    hits.insert(key, val.clone());
+                }
             }
-        }
+            hits
+        });
         serde_json::to_string(&hits).unwrap_or_else(|_| "{}".to_owned())
     }
 
@@ -217,21 +235,31 @@ impl SubraTranslate {
     pub fn save_cache_entries(entries_json: String) -> String {
         let incoming: HashMap<String, String> =
             serde_json::from_str(&entries_json).unwrap_or_default();
-        let mut map = load_cache_map();
-        for (k, v) in incoming {
-            if !v.trim().is_empty() {
-                map.insert(k, v);
+        let (serialized, count) = with_cache(|map| {
+            let mut changed = false;
+            for (k, v) in incoming {
+                if !v.trim().is_empty() {
+                    map.insert(k, v);
+                    changed = true;
+                }
             }
-        }
+            let serialized = if changed {
+                serde_json::to_string(map).ok()
+            } else {
+                None
+            };
+            (serialized, map.len())
+        });
         let path = cache_file_path();
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
+        if let Some(payload) = serialized {
+            let _ = crate::atomic_write(&path, payload.as_bytes());
         }
-        if let Ok(serialized) = serde_json::to_string(&map) {
-            let _ = fs::write(&path, serialized);
-        }
-        serde_json::to_string(&current_stats(&map))
-            .unwrap_or_else(|_| r#"{"sentences":0,"bytes":0}"#.to_owned())
+        let bytes = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        serde_json::to_string(&CacheStats {
+            sentences: count,
+            bytes,
+        })
+        .unwrap_or_else(|_| r#"{"sentences":0,"bytes":0}"#.to_owned())
     }
 
     /// Writes bilingual cues (`[{ index, startSecs, endSecs, text, translation }]`) to `subtitles.srt`.
@@ -243,7 +271,9 @@ impl SubraTranslate {
         let Ok(cues) = serde_json::from_str::<Vec<CueInput>>(&cues_json) else {
             return false;
         };
-        let folder = expand_tilde(&library_path).join(&video_id);
+        let Some(folder) = safe_video_folder(&library_path, &video_id) else {
+            return false;
+        };
         if !folder.is_dir() {
             return false;
         }
@@ -265,7 +295,12 @@ impl SubraTranslate {
         }
 
         let srt_path = folder.join("subtitles.srt");
-        fs::write(srt_path, out).is_ok()
+        if crate::atomic_write(&srt_path, out.as_bytes()).is_ok() {
+            update_item_subtitle_file(&folder, "subtitles.srt");
+            true
+        } else {
+            false
+        }
     }
 
     /// Opens a native Save dialog and exports subtitles as `srt`, `vtt`, or `txt` (`bilingual` | `original` | `translation`).
@@ -358,18 +393,20 @@ impl SubraTranslate {
 
     /// Loads saved AI summary markdown (`summary.md`) from the video folder, if present.
     pub fn load_summary(library_path: String, video_id: String) -> String {
-        let path = expand_tilde(&library_path)
-            .join(&video_id)
-            .join("summary.md");
-        fs::read_to_string(path).unwrap_or_default()
+        let Some(folder) = safe_video_folder(&library_path, &video_id) else {
+            return String::new();
+        };
+        fs::read_to_string(folder.join("summary.md")).unwrap_or_default()
     }
 
     /// Saves AI summary markdown to `summary.md` in the video folder.
     pub fn save_summary(library_path: String, video_id: String, content: String) -> bool {
-        let folder = expand_tilde(&library_path).join(&video_id);
+        let Some(folder) = safe_video_folder(&library_path, &video_id) else {
+            return false;
+        };
         if !folder.is_dir() {
             return false;
         }
-        fs::write(folder.join("summary.md"), content).is_ok()
+        crate::atomic_write(&folder.join("summary.md"), content.as_bytes()).is_ok()
     }
 }

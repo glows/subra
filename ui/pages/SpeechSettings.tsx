@@ -1,5 +1,6 @@
 import { Scroll, Text, View } from "nsh";
-import { Button } from "nsh/base";
+import { Button, Tooltip } from "nsh/base";
+import { Icon } from "../components/Icon";
 import {
   CardDivider,
   DotMeter,
@@ -9,13 +10,16 @@ import {
   SubraButton,
 } from "../components/SettingsRow";
 import {
-  deleteWhisperModel,
+  confirmAndDeleteWhisperModel,
   downloadingModelId,
+  modelDownloadError,
+  modelDownloadBytes,
   downloadWhisperModel,
   settings,
   showToast,
   updateSettings,
 } from "../store";
+import { t } from "../i18n";
 import { palette } from "../theme";
 import { WHISPER_MODELS } from "../types";
 
@@ -25,7 +29,7 @@ export function SpeechSettings() {
 
   const selectModel = (id: string) => {
     if (!isDownloaded(id)) {
-      showToast("Download this model first to activate it");
+      showToast(t("toast.downloadModelFirst"), "warning");
       return;
     }
     updateSettings({ selectedWhisperModel: id });
@@ -35,8 +39,8 @@ export function SpeechSettings() {
     void downloadWhisperModel(id, name);
   };
 
-  const removeModel = (id: string, name: string) => {
-    deleteWhisperModel(id, name);
+  const removeModel = (id: string, name: string, sizeLabel: string) => {
+    void confirmAndDeleteWhisperModel(id, name, sizeLabel);
   };
 
   return (
@@ -54,7 +58,12 @@ export function SpeechSettings() {
       }}
     >
       <View style={{ width: "100%", maxWidth: 680 }}>
-        <SectionTitle title="Whisper" marginTop={0} />
+        <SectionTitle title={t("speech.section.whisper")} marginTop={0} />
+        {modelDownloadError() ? (
+          <Text testID="model-download-error" style={{ color: palette.amber, fontSize: 12, marginBottom: 12 }}>
+            {modelDownloadError()} Retry the download to continue from the saved partial file.
+          </Text>
+        ) : null}
         <SettingsCard>
           {WHISPER_MODELS.map((model, idx) => {
             const downloaded = isDownloaded(model.id);
@@ -102,15 +111,7 @@ export function SpeechSettings() {
                       }}
                     >
                       {selected ? (
-                        <Text
-                          style={{
-                            color: "#1B160C",
-                            fontSize: 11,
-                            fontWeight: "700",
-                          }}
-                        >
-                          ✓
-                        </Text>
+                        <Icon name="check" size={11} color="#1B160C" />
                       ) : null}
                     </View>
 
@@ -150,7 +151,7 @@ export function SpeechSettings() {
                                 fontWeight: "600",
                               }}
                             >
-                              Recommended
+                              {t("common.recommended")}
                             </Text>
                           </View>
                         ) : null}
@@ -174,8 +175,8 @@ export function SpeechSettings() {
                           marginTop: 2,
                         }}
                       >
-                        <DotMeter label="Speed" filled={model.speed} />
-                        <DotMeter label="Accuracy" filled={model.accuracy} />
+                        <DotMeter label={t("speech.speed")} filled={model.speed} />
+                        <DotMeter label={t("speech.accuracy")} filled={model.accuracy} />
                         <Text
                           style={{ color: palette.textMuted, fontSize: 11 }}
                         >
@@ -200,18 +201,36 @@ export function SpeechSettings() {
                           fontSize: 12,
                         }}
                       >
-                        Downloaded
+                        {t("common.downloaded")}
                       </Text>
                       <Button
                         testID={`whisper-remove-${model.id}`}
-                        onPress={() => removeModel(model.id, model.name)}
-                        style={{ padding: 4 }}
+                        tooltip={
+                          <Tooltip
+                            placement="left"
+                            class="transition-opacity duration-150"
+                            startingClass="opacity-0"
+                            endingClass="opacity-0"
+                            style={{
+                              backgroundColor: "#1E201D",
+                              borderColor: "#3A3D37",
+                              borderWidth: 1,
+                              borderRadius: 6,
+                              paddingLeft: 8,
+                              paddingRight: 8,
+                              paddingTop: 4,
+                              paddingBottom: 4,
+                            }}
+                          >
+                            <Text style={{ color: "#FCA5A5", fontSize: 11.5 }}>
+                              {t("speech.removeTooltip")}
+                            </Text>
+                          </Tooltip>
+                        }
+                        onPress={() => removeModel(model.id, model.name, model.sizeLabel)}
+                        style={{ padding: 5, borderRadius: 6 }}
                       >
-                        <Text
-                          style={{ color: palette.textSecondary, fontSize: 15 }}
-                        >
-                          •••
-                        </Text>
+                        <Icon name="trash" size={14} color={palette.textSecondary} />
                       </Button>
                     </View>
                   ) : (
@@ -219,8 +238,8 @@ export function SpeechSettings() {
                       testID={`whisper-download-${model.id}`}
                       label={
                         downloadingModelId() === model.id
-                          ? "Downloading..."
-                          : "Download"
+                          ? `${t("download.downloading")} ${(modelDownloadBytes() / 1048576).toFixed(1)} MiB`
+                          : t("common.download")
                       }
                       disabled={downloadingModelId() !== null}
                       onPress={() => downloadModel(model.id, model.name)}
@@ -231,7 +250,7 @@ export function SpeechSettings() {
             );
           })}
         </SettingsCard>
-        <HelperText text="Detects the language and supports Smart Line Breaks. Bigger is more accurate, but slower and larger; if unsure, use the recommended one." />
+        <HelperText text={t("speech.helper")} />
       </View>
     </Scroll>
   );

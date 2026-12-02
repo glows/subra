@@ -17,16 +17,6 @@
     "title": "Subra",
     "defaultSize": { "width": 1180, "height": 760 },
     "minSize": { "width": 920, "height": 600 },
-    "titleBar": { "style": "hidden" }
-  },
-  "capabilities": {
-    "application": true,
-    "statusBar": true,
-    "fs": {
-      "read": ["${homeDir}/Movies", "${dataDir}"]
-    },
-    "network": {
-      "hosts": ["*"]
-    }
+    "titleBar": { "style": "default" }
   }
 }

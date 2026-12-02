@@ -17,6 +17,7 @@ import {
   showToast,
   updateSettings,
 } from "../store";
+import { t } from "../i18n";
 import { palette } from "../theme";
 import { DEFAULT_TRANSLATION_PROMPT } from "../types";
 
@@ -52,24 +53,24 @@ export function TranslationSettings() {
         {/* Target Language & Smart Translation */}
         <SettingsCard>
           <SettingsRow
-            label="Default Target Language"
+            label={t("translation.targetLanguage")}
             right={
               <SubraSelect
                 value={settings().targetLanguage}
                 items={TARGET_LANGUAGES}
-                accessibilityLabel="Default Target Language"
+                accessibilityLabel={t("translation.targetLanguage")}
                 onChange={(value) => updateSettings({ targetLanguage: value })}
               />
             }
           />
           <CardDivider />
           <SettingsRow
-            label="Smart Translation"
-            description="Uses context from the whole video when translating"
+            label={t("translation.smartTranslation")}
+            description={t("translation.smartTranslationDesc")}
             right={
               <SubraSwitch
                 checked={settings().smartTranslation}
-                accessibilityLabel="Smart Translation"
+                accessibilityLabel={t("translation.smartTranslation")}
                 onChange={(checked) =>
                   updateSettings({ smartTranslation: checked })
                 }
@@ -79,7 +80,7 @@ export function TranslationSettings() {
         </SettingsCard>
 
         {/* Prompt */}
-        <SectionTitle title="Prompt" />
+        <SectionTitle title={t("translation.section.prompt")} />
         <SettingsCard>
           <View style={{ padding: 14 }}>
             <Input
@@ -112,36 +113,41 @@ export function TranslationSettings() {
             }}
           >
             <Text style={{ color: palette.textMuted, fontSize: 12.5 }}>
-              {isDefaultPrompt() ? "Using default prompt" : "Custom prompt"}
+              {isDefaultPrompt()
+                ? t("translation.usingDefaultPrompt")
+                : t("translation.customPrompt")}
             </Text>
             <SubraButton
               testID="restore-prompt-btn"
-              label="Restore Defaults"
+              label={t("translation.restoreDefaults")}
               disabled={isDefaultPrompt()}
               onPress={() => {
                 updateSettings({
                   translationPrompt: DEFAULT_TRANSLATION_PROMPT,
                 });
-                showToast("Restored default translation prompt");
+                showToast(t("toast.restoredPrompt"), "success");
               }}
             />
           </View>
         </SettingsCard>
-        <HelperText text="Use {{language}} for the target language. You can add style requirements, such as conversational tone, keeping person names in English, or proper-noun glossaries. Subra adds the response format automatically, so don't include it here." />
+        <HelperText text={t("translation.promptHelper")} />
 
         {/* Cache */}
-        <SectionTitle title="Cache" />
+        <SectionTitle title={t("translation.section.cache")} />
         <SettingsCard>
           <SettingsRow
-            label="Cached"
+            label={t("translation.cached")}
             right={
               <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
                 <Text style={{ color: palette.textSecondary, fontSize: 12.5 }}>
-                  {`${settings().cachedSentences.toLocaleString()} sentences · ${formatBytes(settings().cachedBytes)}`}
+                  {t("translation.cachedStats", {
+                    sentences: settings().cachedSentences.toLocaleString(),
+                    size: formatBytes(settings().cachedBytes),
+                  })}
                 </Text>
                 <SubraButton
                   testID="clear-cache-btn"
-                  label="Clear"
+                  label={t("common.clear")}
                   disabled={settings().cachedSentences === 0}
                   onPress={() => clearTranslationCache()}
                 />
@@ -149,7 +155,7 @@ export function TranslationSettings() {
             }
           />
         </SettingsCard>
-        <HelperText text="Identical sentences, models, languages, and prompts aren't requested again." />
+        <HelperText text={t("translation.cacheHelper")} />
       </View>
     </Scroll>
   );

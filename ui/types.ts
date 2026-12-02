@@ -216,8 +216,8 @@ export const DEFAULT_PROVIDERS: AiProviderConfig[] = [
   makeProvider("minimax", "MiniMax", "Cloud", "MM", "#D9466E", "https://api.minimax.chat/v1", "MiniMax-Text-01", ["MiniMax-Text-01"]),
   makeProvider("mimo", "Xiaomi MiMo", "Cloud", "MI", "#EA6A2C", "https://api.xiaomimimo.com/v1", "mimo-v2-flash", ["mimo-v2-flash"]),
 
-  // This Mac
-  makeProvider("ollama", "Ollama", "This Mac", "OL", "#3C3F44", "http://127.0.0.1:11434/v1", "qwen2.5:7b", ["qwen2.5:7b", "llama3.2:latest"], "Local Ollama server on this Mac"),
+  // Local
+  makeProvider("ollama", "Ollama", "This Mac", "OL", "#3C3F44", "http://127.0.0.1:11434/v1", "qwen2.5:7b", ["qwen2.5:7b", "llama3.2:latest"], "Local Ollama server on this device"),
   makeProvider("lmstudio", "LM Studio", "This Mac", "LM", "#4C457A", "http://127.0.0.1:1234/v1", "local-model", ["local-model"], "Local LM Studio OpenAI server"),
 
   // Other
@@ -237,15 +237,15 @@ export const DEFAULT_PROVIDERS: AiProviderConfig[] = [
 
 export const DEFAULT_SETTINGS: SubraSettings = {
   libraryPath: "~/Movies/Subra Library.subra",
-  videoCount: 13,
+  videoCount: 0,
   appLanguage: "system",
   autoCheckUpdates: true,
-  appVersion: "1.8.3 (106)",
+  appVersion: "1.0.0",
   fullscreenOnOpen: false,
   networkProxy: "",
 
   selectedWhisperModel: "large-v3-turbo-compressed",
-  downloadedWhisperModels: ["large-v3-turbo-compressed"],
+  downloadedWhisperModels: [],
 
   selectedProviderId: "openai-compatible",
   providers: DEFAULT_PROVIDERS,
@@ -253,6 +253,6 @@ export const DEFAULT_SETTINGS: SubraSettings = {
   targetLanguage: "zh-CN",
   smartTranslation: true,
   translationPrompt: DEFAULT_TRANSLATION_PROMPT,
-  cachedSentences: 6145,
-  cachedBytes: 884736, // 864 KB
+  cachedSentences: 0,
+  cachedBytes: 0,
 };

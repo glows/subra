@@ -1,5 +1,6 @@
 import { Image, Scroll, signal, Text, View } from "nsh";
-import { Button, Input } from "nsh/base";
+import { Button, Input, Progress } from "nsh/base";
+import { Icon } from "../components/Icon";
 import {
   CardDivider,
   HelperText,
@@ -11,6 +12,7 @@ import {
   SubraSwitch,
 } from "../components/SettingsRow";
 import {
+  downloadProgress,
   downloadRemoteVideo,
   downloadingUrl,
   fetchRemoteVideoInfo,
@@ -22,6 +24,7 @@ import {
   type VideoPreviewInfo,
   videos,
 } from "../store";
+import { errorText, t } from "../i18n";
 import { palette } from "../theme";
 
 const QUALITY_ITEMS = [
@@ -46,7 +49,7 @@ export function SourceDownloadPage(props: { source: "youtube" | "x" }) {
   const handleFetch = async () => {
     const rawUrl = url().trim();
     if (!rawUrl) {
-      showToast("Paste a link first");
+      showToast(t("toast.pasteLinkFirst"), "warning");
       return;
     }
     fetching.set(true);
@@ -57,10 +60,10 @@ export function SourceDownloadPage(props: { source: "youtube" | "x" }) {
         preview.set(info);
       } else {
         preview.set(null);
-        errorMsg.set(info.error || "Could not fetch video info");
+        errorMsg.set(info.error || t("toast.fetchInfoFailed"));
       }
     } catch (err) {
-      errorMsg.set(String(err));
+      errorMsg.set(errorText(err));
     } finally {
       fetching.set(false);
     }
@@ -69,7 +72,7 @@ export function SourceDownloadPage(props: { source: "youtube" | "x" }) {
   const handleDownload = async () => {
     const rawUrl = url().trim();
     if (!rawUrl) {
-      showToast("Paste a link first");
+      showToast(t("toast.pasteLinkFirst"), "warning");
       return;
     }
     errorMsg.set("");
@@ -118,15 +121,11 @@ export function SourceDownloadPage(props: { source: "youtube" | "x" }) {
               justifyContent: "center",
             }}
           >
-            <Text
-              style={{
-                color: isYouTube ? "#F87171" : palette.textPrimary,
-                fontSize: 15,
-                fontWeight: "700",
-              }}
-            >
-              {isYouTube ? "▶" : "𝕏"}
-            </Text>
+            <Icon
+              name={isYouTube ? "youtube" : "x-social"}
+              size={17}
+              color={isYouTube ? "#F87171" : palette.textPrimary}
+            />
           </View>
           <View style={{ gap: 2 }}>
             <Text
@@ -139,9 +138,7 @@ export function SourceDownloadPage(props: { source: "youtube" | "x" }) {
               {isYouTube ? "YouTube" : "X"}
             </Text>
             <Text style={{ color: palette.textMuted, fontSize: 12 }}>
-              {isYouTube
-                ? "Download YouTube videos via yt-dlp directly into your Subra library."
-                : "Download videos from X posts via yt-dlp directly into your Subra library."}
+              {isYouTube ? t("download.ytDesc") : t("download.xDesc")}
             </Text>
           </View>
         </View>
@@ -174,7 +171,7 @@ export function SourceDownloadPage(props: { source: "youtube" | "x" }) {
             />
             <SubraButton
               testID={`source-fetch-btn-${props.source}`}
-              label={fetching() ? "Checking..." : "Fetch Info"}
+              label={fetching() ? t("download.checking") : t("download.fetchInfo")}
               disabled={fetching() || downloadingUrl() !== null}
               onPress={() => {
                 void handleFetch();
@@ -206,10 +203,72 @@ export function SourceDownloadPage(props: { source: "youtube" | "x" }) {
                   fontWeight: "700",
                 }}
               >
-                {downloadingUrl() !== null ? "Downloading..." : "Download"}
+                {downloadingUrl() !== null
+                  ? t("download.downloading")
+                  : t("download.downloadBtn")}
               </Text>
             </Button>
           </View>
+
+          {downloadProgress() ? (
+            <View
+              testID="download-progress-bar"
+              style={{
+                backgroundColor: "#1D1B17",
+                borderColor: palette.cardBorder,
+                borderWidth: 1,
+                borderRadius: 8,
+                padding: 12,
+                gap: 7,
+              }}
+            >
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                }}
+              >
+                <Text
+                  style={{
+                    color: palette.amber,
+                    fontSize: 12,
+                    fontWeight: "600",
+                  }}
+                >
+                  {downloadProgress()!.stage}
+                </Text>
+                <Text style={{ color: palette.textSecondary, fontSize: 11.5 }}>
+                  {[
+                    `${Math.round(downloadProgress()!.percent)}%`,
+                    downloadProgress()!.speed || null,
+                    downloadProgress()!.eta
+                      ? `ETA ${downloadProgress()!.eta}`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Text>
+              </View>
+              <Progress
+                value={Math.max(2, Math.min(100, Math.round(downloadProgress()!.percent)))}
+                accessibilityLabel={downloadProgress()!.stage}
+                trackStyle={{
+                  height: 6,
+                  borderRadius: 3,
+                  backgroundColor: "#2F312D",
+                  overflow: "hidden",
+                }}
+                indicatorClass="transition-all duration-200"
+                indicatorStyle={{
+                  height: 6,
+                  borderRadius: 3,
+                  backgroundColor: palette.amber,
+                }}
+              />
+            </View>
+          ) : null}
 
           {errorMsg() ? (
             <View
@@ -240,10 +299,10 @@ export function SourceDownloadPage(props: { source: "youtube" | "x" }) {
               }}
             >
               <Text style={{ color: "#86EFAC", fontSize: 12.5 }}>
-                Download complete and added to your library.
+                {t("download.completeMsg")}
               </Text>
               <SubraButton
-                label="Play Now"
+                label={t("download.playNow")}
                 onPress={() => {
                   const id = lastDownloadedId();
                   if (id) openVideo(id);
@@ -305,15 +364,15 @@ export function SourceDownloadPage(props: { source: "youtube" | "x" }) {
         </SettingsCard>
 
         {/* Download Options */}
-        <SectionTitle title="Download Options" />
+        <SectionTitle title={t("download.optionsTitle")} />
         <SettingsCard>
           <SettingsRow
-            label="Preferred Quality"
+            label={t("download.preferredQuality")}
             right={
               <SubraSelect
                 value={quality()}
                 items={QUALITY_ITEMS}
-                accessibilityLabel="Preferred Quality"
+                accessibilityLabel={t("download.preferredQuality")}
                 minWidth={190}
                 onChange={(v) => quality.set(v)}
               />
@@ -321,12 +380,12 @@ export function SourceDownloadPage(props: { source: "youtube" | "x" }) {
           />
           <CardDivider />
           <SettingsRow
-            label="Download Available Subtitles"
-            description="Automatically fetch English / Chinese subtitles when provided by the source."
+            label={t("download.autoSubs")}
+            description={t("download.autoSubsDesc")}
             right={
               <SubraSwitch
                 checked={downloadSubs()}
-                accessibilityLabel="Download Available Subtitles"
+                accessibilityLabel={t("download.autoSubs")}
                 onChange={(checked) => downloadSubs.set(checked)}
               />
             }
@@ -335,8 +394,8 @@ export function SourceDownloadPage(props: { source: "youtube" | "x" }) {
         <HelperText
           text={
             settings().networkProxy.trim()
-              ? `Using proxy from General Settings: ${settings().networkProxy}`
-              : "Direct connection. Configure an HTTP/SOCKS proxy in Settings → General if needed."
+              ? t("download.usingProxy", { proxy: settings().networkProxy })
+              : t("download.directConn")
           }
         />
 

@@ -8,14 +8,26 @@ import {
   type VideoRef,
   View,
 } from "nsh";
-import { Button } from "nsh/base";
+import {
+  Button,
+  Menu,
+  MenuItem,
+  Progress,
+  ResizablePanel,
+  ResizablePanelGroup,
+  Tooltip,
+} from "nsh/base";
+import { Icon } from "../components/Icon";
 import { SubraButton } from "../components/SettingsRow";
 import {
   activeSubtitles,
   activeSummary,
+  cancelTranslation,
   closeVideo,
-  deleteVideoItem,
+  confirmAndDeleteVideo,
+  currentPlatform,
   exportVideoSubtitles,
+  fileManagerLabel,
   formatBytes,
   formatDuration,
   revealVideoFolder,
@@ -29,8 +41,29 @@ import {
   translateVideoSubtitles,
   translatingProgress,
 } from "../store";
+import { t } from "../i18n";
 import { palette } from "../theme";
-import type { VideoItem } from "../types";
+import type { SubtitleCue, VideoItem } from "../types";
+
+/** Binary search for the active subtitle cue at time `t` (assumes cues sorted by startSecs). */
+function findActiveCue(cues: SubtitleCue[], t: number): SubtitleCue | null {
+  let lo = 0;
+  let hi = cues.length - 1;
+  let candidate = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (cues[mid].startSecs <= t) {
+      candidate = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (candidate !== -1 && t <= cues[candidate].endSecs) {
+    return cues[candidate];
+  }
+  return null;
+}
 
 const RATES = [0.75, 1.0, 1.25, 1.5, 2.0];
 
@@ -57,18 +90,13 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
   const duration = signal(video.durationSecs || 0);
   const rate = signal(1.0);
   const showInspector = signal(true);
+  const inspectorWidth = signal(360);
   const activeTab = signal<InspectorTab>("subtitles");
-  const showExportMenu = signal(false);
   const playbackError = signal("");
   let lastSavedSec = Math.floor(video.lastPositionSecs || 0);
   let restoredInitialPosition = false;
 
-  const activeCue = () => {
-    const t = currentTime();
-    return (
-      activeSubtitles().find((c) => t >= c.startSecs && t <= c.endSecs) ?? null
-    );
-  };
+  const activeCue = () => findActiveCue(activeSubtitles(), currentTime());
 
   const seekTo = (secs: number) => {
     const maxDur = duration();
@@ -100,7 +128,7 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
       Math.min(RATES.length - 1, (idx === -1 ? 1 : idx) + delta),
     );
     rate.set(RATES[nextIdx]);
-    showToast(`Playback speed: ${RATES[nextIdx]}x`);
+    showToast(t("toast.playbackSpeed", { rate: RATES[nextIdx] }), "info");
   };
 
   const handleBack = () => {
@@ -118,11 +146,7 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
     "[": () => stepRate(-1),
     "]": () => stepRate(1),
     escape: () => {
-      if (showExportMenu()) {
-        showExportMenu.set(false);
-      } else {
-        handleBack();
-      }
+      handleBack();
     },
   });
 
@@ -154,7 +178,8 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
         >
           <SubraButton
             testID="player-back-btn"
-            label="← Back"
+            icon="arrow-left"
+            label={t("common.back")}
             onPress={handleBack}
           />
           <View style={{ flex: 1, gap: 1 }}>
@@ -182,21 +207,48 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
 
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <SubraButton
-            label={showInspector() ? "Hide Panel" : "Subtitles & AI"}
+            icon="panel-right"
+            label={showInspector() ? t("player.hidePanel") : t("player.showPanel")}
             onPress={() => showInspector.set(!showInspector())}
           />
           <SubraButton
-            label="Finder"
+            icon="folder"
+            label={fileManagerLabel}
             onPress={() => {
               void revealVideoFolder(video.id);
             }}
           />
           <Button
             testID="player-delete-btn"
+            tooltip={
+              <Tooltip
+                placement="bottom"
+                class="transition-opacity duration-150"
+                startingClass="opacity-0"
+                endingClass="opacity-0"
+                style={{
+                  backgroundColor: "#1E201D",
+                  borderColor: "#3A3D37",
+                  borderWidth: 1,
+                  borderRadius: 6,
+                  paddingLeft: 8,
+                  paddingRight: 8,
+                  paddingTop: 4,
+                  paddingBottom: 4,
+                }}
+              >
+                <Text style={{ color: "#FCA5A5", fontSize: 11.5 }}>
+                  {t("player.deleteTooltip")}
+                </Text>
+              </Tooltip>
+            }
             onPress={() => {
-              void deleteVideoItem(video.id);
+              void confirmAndDeleteVideo(video);
             }}
             style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
               backgroundColor: "#3A2222",
               borderRadius: 7,
               paddingLeft: 11,
@@ -205,17 +257,24 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
               paddingBottom: 6,
             }}
           >
+            <Icon name="trash" size={13} color="#FCA5A5" />
             <Text style={{ color: "#FCA5A5", fontSize: 12.5, fontWeight: "500" }}>
-              Delete
+              {t("common.delete")}
             </Text>
           </Button>
         </View>
       </View>
 
-      {/* Player + Inspector Split */}
-      <View style={{ flex: 1, flexDirection: "row" }}>
+      {/* Player + Resizable Inspector Split */}
+      <ResizablePanelGroup
+        axis="horizontal"
+        handleClass="bg-[#292B27] group-hover:bg-[#E5A93C] group-active:bg-[#E5A93C] transition-colors duration-150"
+        handleThumbClass="h-8 w-[3px] rounded-full bg-[#E5A93C] opacity-0 group-hover:opacity-80 transition-opacity duration-150"
+        handleAccessibilityLabel="Resize subtitles inspector"
+        style={{ flex: 1 }}
+      >
         {/* Left: Native Video Surface */}
-        <View style={{ flex: 1, backgroundColor: "#0B0C0B" }}>
+        <ResizablePanel minSize={420} style={{ backgroundColor: "#0B0C0B" }}>
           <View style={{ flex: 1, position: "relative" }}>
             <Video
               ref={(el) => {
@@ -244,7 +303,7 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                 }
               }}
               onError={(e) => {
-                playbackError.set(e.message || "Failed to load video");
+                playbackError.set(e.message || t("toast.videoLoadFailed"));
               }}
               style={{ flex: 1 }}
             />
@@ -338,6 +397,9 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                 testID="player-play-pause-btn"
                 onPress={() => paused.set(!paused())}
                 style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
                   backgroundColor: palette.buttonBg,
                   borderRadius: 6,
                   paddingLeft: 10,
@@ -346,8 +408,13 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                   paddingBottom: 4,
                 }}
               >
+                <Icon
+                  name={paused() ? "play" : "pause"}
+                  size={12}
+                  color={palette.textPrimary}
+                />
                 <Text style={{ color: palette.textPrimary, fontSize: 12 }}>
-                  {paused() ? "▶ Play" : "⏸ Pause"}
+                  {paused() ? t("common.play") : t("common.pause")}
                 </Text>
               </Button>
               <Text style={{ color: palette.textSecondary, fontSize: 12 }}>
@@ -356,7 +423,7 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
             </View>
 
             <Text style={{ color: palette.textMuted, fontSize: 11 }}>
-              Space Play · ←/→ 5s · ↑/↓ Cue · [/] Speed
+              {t("player.shortcuts")}
             </Text>
 
             <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
@@ -390,18 +457,20 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
               })}
             </View>
           </View>
-        </View>
+        </ResizablePanel>
 
-        {/* Right: Subtitles & AI Summary Inspector */}
-        {showInspector() ? (
-          <View
-            style={{
-              width: 360,
-              backgroundColor: palette.sidebarBg,
-              borderLeftColor: palette.sidebarBorder,
-              borderLeftWidth: 1,
-            }}
-          >
+        {/* Right: Resizable Subtitles & AI Summary Inspector */}
+        <ResizablePanel
+          size={inspectorWidth()}
+          minSize={280}
+          maxSize={560}
+          fixed
+          visible={showInspector()}
+          onResize={({ size }) => inspectorWidth.set(size)}
+          style={{
+            backgroundColor: palette.sidebarBg,
+          }}
+        >
             {/* Inspector Tab Switcher */}
             <View
               style={{
@@ -439,18 +508,18 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                     fontWeight: "600",
                   }}
                 >
-                  {`Subtitles (${activeSubtitles().length})`}
+                  {t("player.tab.subtitles", { count: activeSubtitles().length })}
                 </Text>
               </View>
               <View
                 testID="tab-summary"
-                onPress={() => {
-                  showExportMenu.set(false);
-                  activeTab.set("summary");
-                }}
+                onPress={() => activeTab.set("summary")}
                 style={{
                   flex: 1,
+                  flexDirection: "row",
                   alignItems: "center",
+                  justifyContent: "center",
+                  gap: 6,
                   paddingTop: 6,
                   paddingBottom: 6,
                   borderRadius: 7,
@@ -461,6 +530,15 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                       : "transparent",
                 }}
               >
+                <Icon
+                  name="sparkles"
+                  size={13}
+                  color={
+                    activeTab() === "summary"
+                      ? palette.amber
+                      : palette.textSecondary
+                  }
+                />
                 <Text
                   style={{
                     color:
@@ -471,7 +549,7 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                     fontWeight: "600",
                   }}
                 >
-                  ✦ AI Summary
+                  {t("player.tab.summary")}
                 </Text>
               </View>
             </View>
@@ -500,7 +578,7 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                       label={
                         transcribingVideoId() === video.id
                           ? `${transcribeProgress()?.percent ?? 0}%`
-                          : "Transcribe"
+                          : t("player.transcribe")
                       }
                       disabled={transcribingVideoId() !== null}
                       onPress={() => {
@@ -510,18 +588,23 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                     <Button
                       testID="player-translate-btn"
                       disabled={
-                        translatingProgress() !== null ||
+                        translatingProgress() === null &&
                         activeSubtitles().length === 0
                       }
                       onPress={() => {
-                        void translateVideoSubtitles(video.id, video.title);
+                        if (translatingProgress() !== null) {
+                          cancelTranslation();
+                        } else {
+                          void translateVideoSubtitles(video.id, video.title);
+                        }
                       }}
                       style={{
                         backgroundColor:
-                          translatingProgress() !== null ||
-                          activeSubtitles().length === 0
-                            ? palette.buttonDisabledBg
-                            : palette.amber,
+                          translatingProgress() !== null
+                            ? "#3A2222"
+                            : activeSubtitles().length === 0
+                              ? palette.buttonDisabledBg
+                              : palette.amber,
                         borderRadius: 7,
                         paddingLeft: 10,
                         paddingRight: 10,
@@ -532,62 +615,91 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                       <Text
                         style={{
                           color:
-                            translatingProgress() !== null ||
-                            activeSubtitles().length === 0
-                              ? palette.textMuted
-                              : "#1B160C",
+                            translatingProgress() !== null
+                              ? "#FCA5A5"
+                              : activeSubtitles().length === 0
+                                ? palette.textMuted
+                                : "#1B160C",
                           fontSize: 12,
                           fontWeight: "700",
                         }}
                       >
                         {translatingProgress()
-                          ? `${translatingProgress()!.done}/${translatingProgress()!.total}`
-                          : "Translate"}
+                          ? `${translatingProgress()!.done}/${translatingProgress()!.total} ✕`
+                          : t("player.translate")}
                       </Text>
                     </Button>
                   </View>
 
-                  <SubraButton
-                    testID="player-export-btn"
-                    label={showExportMenu() ? "Export ▴" : "Export ▾"}
-                    disabled={activeSubtitles().length === 0}
-                    onPress={() => showExportMenu.set(!showExportMenu())}
-                  />
-                </View>
-
-                {/* Inline Export Format Menu */}
-                {showExportMenu() ? (
-                  <View
-                    testID="export-format-menu"
-                    style={{
-                      backgroundColor: "#1E1F1C",
-                      borderBottomColor: palette.sidebarBorder,
-                      borderBottomWidth: 1,
-                      padding: 10,
-                      gap: 5,
+                  <Menu
+                    placement="bottom"
+                    align="end"
+                    offset={6}
+                    popupClass="transition-all duration-150"
+                    popupStartingClass="opacity-0 scale-95"
+                    popupEndingClass="opacity-0 scale-95"
+                    popupStyle={{
+                      minWidth: 220,
+                      backgroundColor: "#222420",
+                      borderColor: "#3A3D37",
+                      borderWidth: 1,
+                      borderRadius: 9,
+                      padding: 5,
+                      gap: 2,
                     }}
+                    trigger={
+                      <Button
+                        testID="player-export-btn"
+                        disabled={activeSubtitles().length === 0}
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 5,
+                          backgroundColor:
+                            activeSubtitles().length === 0
+                              ? palette.buttonDisabledBg
+                              : palette.buttonBg,
+                          borderRadius: 7,
+                          paddingLeft: 12,
+                          paddingRight: 10,
+                          paddingTop: 6,
+                          paddingBottom: 6,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color:
+                              activeSubtitles().length === 0
+                                ? palette.textMuted
+                                : palette.textPrimary,
+                            fontSize: 12.5,
+                            fontWeight: "500",
+                          }}
+                        >
+                          {t("player.export")}
+                        </Text>
+                        <Icon
+                          name="chevron-down"
+                          size={12}
+                          color={
+                            activeSubtitles().length === 0
+                              ? palette.textMuted
+                              : palette.textSecondary
+                          }
+                        />
+                      </Button>
+                    }
                   >
-                    <Text
-                      style={{
-                        color: palette.textMuted,
-                        fontSize: 11,
-                        fontWeight: "600",
-                        paddingLeft: 4,
-                        marginBottom: 2,
-                      }}
-                    >
-                      Export Subtitles As
-                    </Text>
                     {EXPORT_PRESETS.map((preset) => (
-                      <View
-                        onPress={() => {
-                          showExportMenu.set(false);
+                      <MenuItem
+                        onSelect={() => {
                           void exportVideoSubtitles(
                             video.title,
                             preset.format,
                             preset.mode,
                           );
                         }}
+                        class="hover:bg-[#2F322D] focus:bg-[#2F322D]"
                         style={{
                           flexDirection: "row",
                           alignItems: "center",
@@ -596,8 +708,7 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                           paddingRight: 10,
                           paddingTop: 7,
                           paddingBottom: 7,
-                          borderRadius: 7,
-                          backgroundColor: palette.cardBg,
+                          borderRadius: 6,
                           cursor: "pointer",
                         }}
                       >
@@ -618,10 +729,10 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                         >
                           {`.${preset.format}`}
                         </Text>
-                      </View>
+                      </MenuItem>
                     ))}
-                  </View>
-                ) : null}
+                  </Menu>
+                </View>
 
                 {/* Live Whisper Transcription Progress Banner */}
                 {transcribingVideoId() === video.id && transcribeProgress() ? (
@@ -662,23 +773,22 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                       </Text>
                     </View>
 
-                    <View
-                      style={{
+                    <Progress
+                      value={Math.max(3, transcribeProgress()!.percent)}
+                      accessibilityLabel={transcribeProgress()!.stage}
+                      trackStyle={{
                         height: 6,
                         borderRadius: 3,
                         backgroundColor: "#2F312D",
                         overflow: "hidden",
                       }}
-                    >
-                      <View
-                        style={{
-                          width: `${Math.max(3, transcribeProgress()!.percent)}%`,
-                          height: 6,
-                          borderRadius: 3,
-                          backgroundColor: palette.amber,
-                        }}
-                      />
-                    </View>
+                      indicatorClass="transition-all duration-200"
+                      indicatorStyle={{
+                        height: 6,
+                        borderRadius: 3,
+                        backgroundColor: palette.amber,
+                      }}
+                    />
 
                     <View
                       style={{
@@ -697,7 +807,9 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                         }}
                       >
                         {transcribeProgress()!.latestLine ||
-                          "Preparing audio & Metal GPU..."}
+                          (currentPlatform === "macos"
+                            ? "Preparing audio & Metal GPU..."
+                            : "Preparing audio & Whisper...")}
                       </Text>
                       {transcribeProgress()!.segments > 0 ? (
                         <Text style={{ color: palette.textMuted, fontSize: 11 }}>
@@ -727,8 +839,8 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                       }}
                     >
                       {transcribingVideoId() === video.id
-                        ? "Running Whisper..."
-                        : "No subtitles yet"}
+                        ? t("player.runningWhisper")
+                        : t("player.noSubsTitle")}
                     </Text>
                     <Text
                       style={{
@@ -739,8 +851,8 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                       }}
                     >
                       {transcribingVideoId() === video.id
-                        ? "Extracting audio with FFmpeg and transcribing locally via whisper-cli."
-                        : "Click Transcribe above to generate subtitles locally with your selected Whisper model, then Translate or Export."}
+                        ? t("player.runningWhisperDesc")
+                        : t("player.noSubsDesc")}
                     </Text>
                   </View>
                 ) : (
@@ -748,59 +860,62 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                     style={{ flex: 1 }}
                     contentStyle={{ padding: 10, gap: 6 }}
                   >
-                    {activeSubtitles().map((cue) => {
-                      const isCurrent = activeCue()?.index === cue.index;
-                      return (
-                        <View
-                          onPress={() => seekTo(cue.startSecs)}
-                          style={{
-                            padding: 10,
-                            borderRadius: 8,
-                            cursor: "pointer",
-                            backgroundColor: isCurrent
-                              ? palette.sidebarActiveBg
-                              : "#1C1C1A",
-                            borderColor: isCurrent
-                              ? palette.sidebarActiveBorder
-                              : "transparent",
-                            borderWidth: 1,
-                            gap: 3,
-                          }}
-                        >
-                          <Text
+                    {(() => {
+                      const currentCueIndex = activeCue()?.index ?? -1;
+                      return activeSubtitles().map((cue) => {
+                        const isCurrent = currentCueIndex === cue.index;
+                        return (
+                          <View
+                            onPress={() => seekTo(cue.startSecs)}
                             style={{
-                              color: isCurrent
-                                ? palette.amber
-                                : palette.textMuted,
-                              fontSize: 10.5,
-                              fontWeight: "600",
+                              padding: 10,
+                              borderRadius: 8,
+                              cursor: "pointer",
+                              backgroundColor: isCurrent
+                                ? palette.sidebarActiveBg
+                                : "#1C1C1A",
+                              borderColor: isCurrent
+                                ? palette.sidebarActiveBorder
+                                : "transparent",
+                              borderWidth: 1,
+                              gap: 3,
                             }}
                           >
-                            {formatDuration(cue.startSecs)}
-                          </Text>
-                          <Text
-                            style={{
-                              color: palette.textPrimary,
-                              fontSize: 12.5,
-                              lineHeight: 17,
-                            }}
-                          >
-                            {cue.text}
-                          </Text>
-                          {cue.translation ? (
                             <Text
                               style={{
-                                color: palette.textSecondary,
-                                fontSize: 12,
-                                lineHeight: 16,
+                                color: isCurrent
+                                  ? palette.amber
+                                  : palette.textMuted,
+                                fontSize: 10.5,
+                                fontWeight: "600",
                               }}
                             >
-                              {cue.translation}
+                              {formatDuration(cue.startSecs)}
                             </Text>
-                          ) : null}
-                        </View>
-                      );
-                    })}
+                            <Text
+                              style={{
+                                color: palette.textPrimary,
+                                fontSize: 12.5,
+                                lineHeight: 17,
+                              }}
+                            >
+                              {cue.text}
+                            </Text>
+                            {cue.translation ? (
+                              <Text
+                                style={{
+                                  color: palette.textSecondary,
+                                  fontSize: 12,
+                                  lineHeight: 16,
+                                }}
+                              >
+                                {cue.translation}
+                              </Text>
+                            ) : null}
+                          </View>
+                        );
+                      });
+                    })()}
                   </Scroll>
                 )}
               </View>
@@ -865,10 +980,11 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                   {activeSummary() ? (
                     <SubraButton
                       testID="copy-summary-btn"
+                      icon="copy"
                       label="Copy"
                       onPress={() => {
                         void Clipboard.writeText(activeSummary());
-                        showToast("Summary copied to clipboard");
+                        showToast(t("toast.summaryCopied"), "success");
                       }}
                     />
                   ) : null}
@@ -907,8 +1023,8 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                       }}
                     >
                       {summarizingVideoId() === video.id
-                        ? "Analyzing transcript..."
-                        : "AI Video Summary"}
+                        ? t("player.analyzingTranscript")
+                        : t("player.aiSummaryTitle")}
                     </Text>
                     <Text
                       style={{
@@ -919,16 +1035,15 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                       }}
                     >
                       {activeSubtitles().length === 0
-                        ? "Transcribe the video first, then click Generate Summary to extract key takeaways and timeline highlights."
-                        : "Generate a structured TL;DR, key takeaways, and timestamped highlights using your active AI Provider. Saved as summary.md."}
+                        ? t("player.aiSummaryNeedSubs")
+                        : t("player.aiSummaryDesc")}
                     </Text>
                   </View>
                 )}
               </View>
             )}
-          </View>
-        ) : null}
-      </View>
+        </ResizablePanel>
+      </ResizablePanelGroup>
     </View>
   );
 }

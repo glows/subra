@@ -3,12 +3,65 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs;
 #[cfg(not(target_arch = "wasm32"))]
+use std::io::{BufRead, BufReader};
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 #[cfg(not(target_arch = "wasm32"))]
-use std::process::Command;
+use std::process::Stdio;
+use std::sync::{Mutex, OnceLock};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::process::background_command;
 
 use nsh_core::prelude::*;
 use serde::Serialize;
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadProgress {
+    active: bool,
+    url: String,
+    stage: String,
+    percent: f32,
+    speed: String,
+    eta: String,
+}
+
+fn dl_progress_state() -> &'static Mutex<DownloadProgress> {
+    static STATE: OnceLock<Mutex<DownloadProgress>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(DownloadProgress::default()))
+}
+
+fn set_dl_progress(f: impl FnOnce(&mut DownloadProgress)) {
+    if let Ok(mut guard) = dl_progress_state().lock() {
+        f(&mut guard);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn parse_ytdlp_progress_line(line: &str) -> Option<(f32, String, String)> {
+    let trimmed = line.trim();
+    if !trimmed.starts_with("[download]") {
+        return None;
+    }
+    let rest = trimmed.strip_prefix("[download]")?.trim();
+    let pct_pos = rest.find('%')?;
+    let pct_str = rest[..pct_pos].trim().split_whitespace().last()?;
+    let pct = pct_str.parse::<f32>().ok()?.clamp(0.0, 100.0);
+
+    let speed = rest
+        .split(" at ")
+        .nth(1)
+        .and_then(|s| s.split_whitespace().next())
+        .unwrap_or("")
+        .to_owned();
+    let eta = rest
+        .split(" ETA ")
+        .nth(1)
+        .and_then(|s| s.split_whitespace().next())
+        .unwrap_or("")
+        .to_owned();
+    Some((pct, speed, eta))
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::expand_tilde;
@@ -126,6 +179,15 @@ pub struct SubraDownloader;
 
 #[module]
 impl SubraDownloader {
+    /// Returns live yt-dlp download progress JSON (`{ active, url, stage, percent, speed, eta }`).
+    pub fn get_download_progress() -> String {
+        let snap = dl_progress_state()
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_owned())
+    }
+
     /// Fetches metadata for a YouTube or X URL using `yt-dlp --dump-json`.
     pub async fn fetch_video_info(url: String, proxy: String) -> String {
         let trimmed = url.trim().to_owned();
@@ -147,7 +209,7 @@ impl SubraDownloader {
         #[cfg(not(target_arch = "wasm32"))]
         let result = blocking(move || -> VideoPreviewResult {
             let ytdlp = find_yt_dlp();
-            let mut cmd = Command::new(&ytdlp);
+            let mut cmd = background_command(&ytdlp);
             cmd.args(["--dump-json", "--no-playlist", "--no-warnings"]);
             if !proxy.trim().is_empty() {
                 cmd.args(["--proxy", proxy.trim()]);
@@ -298,9 +360,24 @@ impl SubraDownloader {
 
         #[cfg(not(target_arch = "wasm32"))]
         let result = blocking(move || -> DownloadResult {
+            set_dl_progress(|p| {
+                p.active = true;
+                p.url = trimmed.clone();
+                p.stage = "Fetching metadata...".to_owned();
+                p.percent = 0.0;
+                p.speed.clear();
+                p.eta.clear();
+            });
+            let finish_dl = || {
+                set_dl_progress(|p| {
+                    p.active = false;
+                });
+            };
+
             let ytdlp = find_yt_dlp();
             let root = expand_tilde(&library_path);
             if let Err(e) = fs::create_dir_all(&root) {
+                finish_dl();
                 return DownloadResult {
                     ok: false,
                     error: format!("Failed to create library folder: {e}"),
@@ -309,7 +386,7 @@ impl SubraDownloader {
             }
 
             // 1. Fetch basic metadata first for folder naming & title
-            let mut meta_cmd = Command::new(&ytdlp);
+            let mut meta_cmd = background_command(&ytdlp);
             meta_cmd.args(["--dump-json", "--no-playlist", "--no-warnings"]);
             if !proxy.trim().is_empty() {
                 meta_cmd.args(["--proxy", proxy.trim()]);
@@ -339,6 +416,7 @@ impl SubraDownloader {
                     }
                 }
                 Ok(out) => {
+                    finish_dl();
                     let stderr = String::from_utf8_lossy(&out.stderr);
                     let msg = stderr
                         .lines()
@@ -352,6 +430,7 @@ impl SubraDownloader {
                     };
                 }
                 Err(e) => {
+                    finish_dl();
                     return DownloadResult {
                         ok: false,
                         error: format!("Failed to invoke yt-dlp: {e}"),
@@ -368,6 +447,7 @@ impl SubraDownloader {
             };
             let item_dir = root.join(&folder_id);
             if let Err(e) = fs::create_dir_all(&item_dir) {
+                finish_dl();
                 return DownloadResult {
                     ok: false,
                     error: format!("Failed to create video folder: {e}"),
@@ -375,13 +455,20 @@ impl SubraDownloader {
                 };
             }
 
-            // 2. Download video + thumbnail + optional subtitles
+            // 2. Download video + thumbnail + optional subtitles with live progress
+            set_dl_progress(|p| {
+                p.stage = "Downloading media...".to_owned();
+                p.percent = 2.0;
+            });
+
             let output_template = item_dir.join("video.%(ext)s");
-            let mut dl_cmd = Command::new(&ytdlp);
+            let mut dl_cmd = background_command(&ytdlp);
             dl_cmd
                 .args([
                     "--no-playlist",
                     "--no-warnings",
+                    "--newline",
+                    "--progress",
                     "-f",
                     format_selector(&quality),
                     "--merge-output-format",
@@ -406,17 +493,72 @@ impl SubraDownloader {
             if !proxy.trim().is_empty() {
                 dl_cmd.args(["--proxy", proxy.trim()]);
             }
-            dl_cmd.arg(&trimmed);
+            dl_cmd
+                .arg(&trimmed)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
 
-            match dl_cmd.output() {
-                Ok(out) if out.status.success() => {}
-                Ok(out) => {
-                    let stderr = String::from_utf8_lossy(&out.stderr);
-                    let msg = stderr
-                        .lines()
-                        .rfind(|l| !l.trim().is_empty())
-                        .unwrap_or("yt-dlp download failed")
-                        .to_owned();
+            let mut child = match dl_cmd.spawn() {
+                Ok(c) => c,
+                Err(e) => {
+                    finish_dl();
+                    return DownloadResult {
+                        ok: false,
+                        error: format!("Failed to run yt-dlp: {e}"),
+                        item: None,
+                    };
+                }
+            };
+
+            let stdout = child.stdout.take();
+            let stderr = child.stderr.take();
+
+            let stderr_handle = std::thread::spawn(move || {
+                let mut last_err = String::new();
+                if let Some(err_stream) = stderr {
+                    let reader = BufReader::new(err_stream);
+                    for line in reader.lines().map_while(Result::ok) {
+                        if !line.trim().is_empty() {
+                            last_err = line;
+                        }
+                    }
+                }
+                last_err
+            });
+
+            if let Some(out_stream) = stdout {
+                let reader = BufReader::new(out_stream);
+                for line in reader.lines().map_while(Result::ok) {
+                    if let Some((pct, speed, eta)) = parse_ytdlp_progress_line(&line) {
+                        set_dl_progress(|p| {
+                            p.stage = "Downloading media...".to_owned();
+                            p.percent = pct;
+                            p.speed = speed;
+                            p.eta = eta;
+                        });
+                    } else if line.contains("[Merger]") || line.contains("[Fixup") {
+                        set_dl_progress(|p| {
+                            p.stage = "Merging audio & video...".to_owned();
+                            p.percent = 99.0;
+                            p.speed.clear();
+                            p.eta.clear();
+                        });
+                    }
+                }
+            }
+
+            let status = child.wait();
+            let last_stderr = stderr_handle.join().unwrap_or_default();
+
+            match status {
+                Ok(s) if s.success() => {}
+                Ok(_) => {
+                    finish_dl();
+                    let msg = if last_stderr.trim().is_empty() {
+                        "yt-dlp download failed".to_owned()
+                    } else {
+                        last_stderr
+                    };
                     return DownloadResult {
                         ok: false,
                         error: msg,
@@ -424,9 +566,10 @@ impl SubraDownloader {
                     };
                 }
                 Err(e) => {
+                    finish_dl();
                     return DownloadResult {
                         ok: false,
-                        error: format!("Failed to run yt-dlp: {e}"),
+                        error: format!("Failed waiting for yt-dlp: {e}"),
                         item: None,
                     };
                 }
@@ -435,6 +578,7 @@ impl SubraDownloader {
             let (video_file_opt, cover_file, subtitle_file) =
                 normalize_downloaded_assets(&item_dir);
             let Some(video_file) = video_file_opt else {
+                finish_dl();
                 return DownloadResult {
                     ok: false,
                     error: "Download finished but no video file was produced.".to_owned(),
@@ -475,9 +619,15 @@ impl SubraDownloader {
             };
 
             if let Ok(json) = serde_json::to_string_pretty(&item) {
-                let _ = fs::write(item_dir.join("item.json"), json);
+                let _ = crate::atomic_write(&item_dir.join("item.json"), json.as_bytes());
             }
             hydrate_urls(&item_dir, &mut item);
+
+            set_dl_progress(|p| {
+                p.stage = "Done".to_owned();
+                p.percent = 100.0;
+                p.active = false;
+            });
 
             DownloadResult {
                 ok: true,
@@ -503,5 +653,19 @@ impl SubraDownloader {
         };
 
         serde_json::to_string(&result).unwrap_or_default()
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_ytdlp_progress_line() {
+        let line = "[download]  42.5% of ~120.00MiB at  3.20MiB/s ETA 00:18";
+        let (pct, speed, eta) = parse_ytdlp_progress_line(line).expect("should parse");
+        assert!((pct - 42.5).abs() < 0.01);
+        assert_eq!(speed, "3.20MiB/s");
+        assert_eq!(eta, "00:18");
     }
 }

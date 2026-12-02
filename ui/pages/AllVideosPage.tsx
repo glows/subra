@@ -1,7 +1,17 @@
 import { Image, Scroll, signal, Text, View } from "nsh";
-import { Button, Input } from "nsh/base";
+import {
+  Button,
+  ContextMenu,
+  Input,
+  MenuItem,
+  MenuSeparator,
+  Tooltip,
+} from "nsh/base";
+import { Icon } from "../components/Icon";
 import { SettingsCard, SubraButton } from "../components/SettingsRow";
 import {
+  confirmAndDeleteVideo,
+  fileManagerLabel,
   formatBytes,
   formatDuration,
   importLocalVideos,
@@ -9,9 +19,11 @@ import {
   openVideo,
   refreshLibrary,
   revealLibraryFolder,
+  revealVideoFolder,
   settings,
   videos,
 } from "../store";
+import { t } from "../i18n";
 import { palette } from "../theme";
 import type { VideoItem } from "../types";
 
@@ -24,10 +36,17 @@ const FILTER_TABS: { id: SourceFilter; label: string }[] = [
   { id: "x", label: "X" },
 ];
 
+function filterTabLabel(id: SourceFilter): string {
+  if (id === "all") return t("videos.filter.all");
+  if (id === "local") return t("videos.filter.local");
+  if (id === "youtube") return "YouTube";
+  return "X";
+}
+
 function sourceLabel(source: string): string {
   if (source === "youtube") return "YouTube";
   if (source === "x") return "X";
-  return "Local";
+  return t("common.local");
 }
 
 function VideoCard(props: { item: VideoItem }) {
@@ -37,10 +56,11 @@ function VideoCard(props: { item: VideoItem }) {
       ? Math.min(1, Math.max(0, item.lastPositionSecs / item.durationSecs))
       : 0;
 
-  return (
+  const cardSurface = (
     <View
       testID={`video-card-${item.id}`}
       onPress={() => openVideo(item.id)}
+      class="transition-colors duration-150"
       style={{
         width: 268,
         backgroundColor: palette.cardBg,
@@ -82,7 +102,7 @@ function VideoCard(props: { item: VideoItem }) {
               justifyContent: "center",
             }}
           >
-            <Text style={{ color: palette.amber, fontSize: 18 }}>▶</Text>
+            <Icon name="play" size={18} color={palette.amber} />
           </View>
         )}
 
@@ -196,6 +216,97 @@ function VideoCard(props: { item: VideoItem }) {
       </View>
     </View>
   );
+
+  return (
+    <ContextMenu
+      trigger={cardSurface}
+      popupClass="transition-all duration-150"
+      popupStartingClass="opacity-0 scale-95"
+      popupEndingClass="opacity-0 scale-95"
+      popupStyle={{
+        minWidth: 185,
+        backgroundColor: "#222420",
+        borderColor: "#3A3D37",
+        borderWidth: 1,
+        borderRadius: 9,
+        padding: 4,
+        gap: 2,
+      }}
+    >
+      <MenuItem
+        onSelect={() => openVideo(item.id)}
+        class="hover:bg-[#2F322D] focus:bg-[#2F322D]"
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          paddingLeft: 10,
+          paddingRight: 10,
+          paddingTop: 7,
+          paddingBottom: 7,
+          borderRadius: 6,
+          cursor: "pointer",
+        }}
+      >
+        <Icon name="play" size={13} color={palette.textSecondary} />
+        <Text style={{ color: palette.textPrimary, fontSize: 12.5 }}>
+          {t("videos.ctx.play")}
+        </Text>
+      </MenuItem>
+      <MenuItem
+        onSelect={() => {
+          void revealVideoFolder(item.id);
+        }}
+        class="hover:bg-[#2F322D] focus:bg-[#2F322D]"
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          paddingLeft: 10,
+          paddingRight: 10,
+          paddingTop: 7,
+          paddingBottom: 7,
+          borderRadius: 6,
+          cursor: "pointer",
+        }}
+      >
+        <Icon name="folder" size={13} color={palette.textSecondary} />
+        <Text style={{ color: palette.textPrimary, fontSize: 12.5 }}>
+          {t("videos.ctx.reveal", { fm: fileManagerLabel })}
+        </Text>
+      </MenuItem>
+      <MenuSeparator
+        style={{
+          height: 1,
+          backgroundColor: palette.divider,
+          marginTop: 3,
+          marginBottom: 3,
+        }}
+      />
+      <MenuItem
+        onSelect={() => {
+          void confirmAndDeleteVideo(item);
+        }}
+        class="hover:bg-[#3A2222] focus:bg-[#3A2222]"
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          paddingLeft: 10,
+          paddingRight: 10,
+          paddingTop: 7,
+          paddingBottom: 7,
+          borderRadius: 6,
+          cursor: "pointer",
+        }}
+      >
+        <Icon name="trash" size={13} color="#FCA5A5" />
+        <Text style={{ color: "#FCA5A5", fontSize: 12.5 }}>
+          {t("videos.ctx.trash")}
+        </Text>
+      </MenuItem>
+    </ContextMenu>
+  );
 }
 
 export function AllVideosPage() {
@@ -237,7 +348,7 @@ export function AllVideosPage() {
               fontWeight: "600",
             }}
           >
-            All Videos
+            {t("videos.title")}
           </Text>
           <View
             style={{
@@ -270,7 +381,7 @@ export function AllVideosPage() {
                       fontWeight: active ? "600" : "400",
                     }}
                   >
-                    {tab.label}
+                    {filterTabLabel(tab.id)}
                   </Text>
                 </Button>
               );
@@ -282,7 +393,7 @@ export function AllVideosPage() {
           <Input
             testID="library-search-input"
             value={query()}
-            placeholder="Search videos..."
+            placeholder={t("videos.searchPlaceholder")}
             onChange={({ value }) => query.set(value)}
             style={{
               width: 210,
@@ -300,12 +411,35 @@ export function AllVideosPage() {
           />
           <SubraButton
             testID="refresh-library-btn"
-            label="Refresh"
+            icon="refresh"
+            label={t("common.refresh")}
             onPress={() => refreshLibrary()}
           />
           <Button
             testID="toolbar-import-btn"
             disabled={importingVideos()}
+            tooltip={
+              <Tooltip
+                placement="bottom"
+                class="transition-opacity duration-150"
+                startingClass="opacity-0"
+                endingClass="opacity-0"
+                style={{
+                  backgroundColor: "#1E201D",
+                  borderColor: "#3A3D37",
+                  borderWidth: 1,
+                  borderRadius: 6,
+                  paddingLeft: 8,
+                  paddingRight: 8,
+                  paddingTop: 4,
+                  paddingBottom: 4,
+                }}
+              >
+                <Text style={{ color: palette.textPrimary, fontSize: 11.5 }}>
+                  {t("videos.importTooltip")}
+                </Text>
+              </Tooltip>
+            }
             onPress={() => {
               void importLocalVideos();
             }}
@@ -319,7 +453,7 @@ export function AllVideosPage() {
             }}
           >
             <Text style={{ color: "#1B160C", fontSize: 12.5, fontWeight: "700" }}>
-              {importingVideos() ? "Importing..." : "+ Import"}
+              {importingVideos() ? t("videos.importing") : t("videos.importBtn")}
             </Text>
           </Button>
         </View>
@@ -354,7 +488,7 @@ export function AllVideosPage() {
                   marginBottom: 4,
                 }}
               >
-                <Text style={{ color: palette.amber, fontSize: 22 }}>▤</Text>
+                <Icon name="film" size={22} color={palette.amber} />
               </View>
               <Text
                 style={{
@@ -364,8 +498,8 @@ export function AllVideosPage() {
                 }}
               >
                 {videos().length === 0
-                  ? "Your Subra Library is empty"
-                  : "No matching videos"}
+                  ? t("videos.emptyTitle")
+                  : t("videos.noMatchTitle")}
               </Text>
               <Text
                 style={{
@@ -376,8 +510,8 @@ export function AllVideosPage() {
                 }}
               >
                 {videos().length === 0
-                  ? `Videos imported into ${settings().libraryPath} are stored as plain folders with item.json, cover.jpg, and subtitles.`
-                  : "Try clearing your search query or switching the source filter."}
+                  ? t("videos.emptyDesc", { path: settings().libraryPath })
+                  : t("videos.noMatchDesc")}
               </Text>
               <View
                 style={{
@@ -405,11 +539,13 @@ export function AllVideosPage() {
                   <Text
                     style={{ color: "#1B160C", fontSize: 12.5, fontWeight: "700" }}
                   >
-                    {importingVideos() ? "Importing..." : "Import Local Videos"}
+                    {importingVideos()
+                      ? t("videos.importing")
+                      : t("videos.importLocalBtn")}
                   </Text>
                 </Button>
                 <SubraButton
-                  label="Open Library Folder"
+                  label={t("videos.openLibraryFolder")}
                   onPress={() => {
                     void revealLibraryFolder();
                   }}

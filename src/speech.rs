@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::process::background_command;
 use std::sync::{Mutex, OnceLock};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -13,7 +13,8 @@ use std::process::Stdio;
 use nsh_core::prelude::*;
 use serde::Serialize;
 
-use crate::{app_support_dir, expand_tilde, legacy_models_dir};
+use crate::library::{safe_video_folder, update_item_subtitle_file};
+use crate::{app_support_dir, legacy_models_dir};
 
 const MODEL_SPECS: &[(&str, &str)] = &[
     ("tiny", "ggml-tiny.bin"),
@@ -66,11 +67,11 @@ fn models_dir() -> PathBuf {
 
 pub(crate) fn find_model_file(filename: &str) -> Option<PathBuf> {
     let primary = models_dir().join(filename);
-    if primary.is_file() {
+    if primary.metadata().is_ok_and(|m| m.is_file() && m.len() > 0) {
         return Some(primary);
     }
     let legacy = legacy_models_dir().join(filename);
-    if legacy.is_file() {
+    if legacy.metadata().is_ok_and(|m| m.is_file() && m.len() > 0) {
         return Some(legacy);
     }
     None
@@ -125,25 +126,6 @@ fn locate_video_file(folder: &Path) -> Option<PathBuf> {
         }
     }
     None
-}
-
-fn update_item_subtitle_file(folder: &Path, subtitle_name: &str) {
-    let item_json = folder.join("item.json");
-    let Ok(raw) = fs::read_to_string(&item_json) else {
-        return;
-    };
-    let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return;
-    };
-    if let Some(obj) = val.as_object_mut() {
-        obj.insert(
-            "subtitleFile".to_owned(),
-            serde_json::Value::String(subtitle_name.to_owned()),
-        );
-        if let Ok(pretty) = serde_json::to_string_pretty(&val) {
-            let _ = fs::write(&item_json, pretty);
-        }
-    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -210,6 +192,26 @@ impl SubraSpeech {
         serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_owned())
     }
 
+    /// Returns incremental live transcription progress with only `liveCues` added at or after `since_index`.
+    pub fn get_transcribe_progress_since(since_index: u32) -> String {
+        let snap = progress_state()
+            .lock()
+            .map(|g| {
+                let start = (since_index as usize).min(g.live_cues.len());
+                TranscribeProgress {
+                    active: g.active,
+                    video_id: g.video_id.clone(),
+                    stage: g.stage.clone(),
+                    percent: g.percent,
+                    segments: g.segments,
+                    latest_line: g.latest_line.clone(),
+                    live_cues: g.live_cues[start..].to_vec(),
+                }
+            })
+            .unwrap_or_default();
+        serde_json::to_string(&snap).unwrap_or_else(|_| "{}".to_owned())
+    }
+
     /// Returns a JSON array of Whisper model IDs currently present on disk.
     pub fn list_downloaded_models() -> String {
         let mut found = Vec::new();
@@ -221,7 +223,20 @@ impl SubraSpeech {
         serde_json::to_string(&found).unwrap_or_else(|_| "[]".to_owned())
     }
 
-    /// Downloads a GGML Whisper model file into the Vimpo models directory.
+    /// Returns saved transfer bytes without reading the model contents.
+    pub fn model_download_bytes(model_id: String) -> String {
+        let Some(filename) = model_filename(&model_id) else {
+            return "0".to_owned();
+        };
+        let dir = models_dir();
+        let size = fs::metadata(dir.join(format!("{filename}.part")))
+            .or_else(|_| fs::metadata(dir.join(filename)))
+            .map(|metadata| metadata.len())
+            .unwrap_or(0);
+        size.to_string()
+    }
+
+    /// Downloads a GGML model, retaining partial data for retry.
     pub async fn download_model(model_id: String, proxy: String) -> String {
         let Some(filename) = model_filename(&model_id) else {
             return serde_json::to_string(&OpResult {
@@ -243,7 +258,7 @@ impl SubraSpeech {
                 };
             }
             let dest = dir.join(filename);
-            if dest.is_file() {
+            if dest.metadata().is_ok_and(|m| m.is_file() && m.len() > 0) {
                 return OpResult {
                     ok: true,
                     error: String::new(),
@@ -254,48 +269,12 @@ impl SubraSpeech {
             let part = dir.join(format!("{filename}.part"));
             let url = format!("{HF_BASE_URL}/{filename}");
 
-            let mut cmd = Command::new("curl");
-            cmd.args(["-fSL", "--retry", "2", "-o"]).arg(&part);
-            if !proxy.trim().is_empty() {
-                cmd.args(["--proxy", proxy.trim()]);
-            }
-            cmd.arg(&url);
-
-            match cmd.output() {
-                Ok(out) if out.status.success() => {
-                    if let Err(e) = fs::rename(&part, &dest) {
-                        let _ = fs::remove_file(&part);
-                        OpResult {
-                            ok: false,
-                            error: format!("Failed to finalize model file: {e}"),
-                            cue_count: 0,
-                        }
-                    } else {
-                        OpResult {
-                            ok: true,
-                            error: String::new(),
-                            cue_count: 0,
-                        }
-                    }
-                }
-                Ok(out) => {
-                    let _ = fs::remove_file(&part);
-                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-                    OpResult {
-                        ok: false,
-                        error: if stderr.is_empty() {
-                            format!("Download failed (exit {})", out.status)
-                        } else {
-                            stderr
-                        },
-                        cue_count: 0,
-                    }
-                }
-                Err(e) => OpResult {
-                    ok: false,
-                    error: format!("Failed to invoke curl: {e}"),
-                    cue_count: 0,
+            match crate::download::download_file(&url, &part, &proxy, true) {
+                Ok(()) => match crate::replace_file(&part, &dest) {
+                    Ok(()) => OpResult { ok: true, error: String::new(), cue_count: 0 },
+                    Err(e) => OpResult { ok: false, error: format!("Failed to finalize model file: {e}"), cue_count: 0 },
                 },
+                Err(error) => OpResult { ok: false, error, cue_count: 0 },
             }
         })
         .await
@@ -318,12 +297,17 @@ impl SubraSpeech {
         serde_json::to_string(&result).unwrap_or_default()
     }
 
-    /// Deletes a downloaded Whisper model file from disk.
+    /// Deletes a downloaded Whisper model file (and any partial transfer) from disk.
     pub fn delete_model(model_id: String) -> bool {
         let Some(filename) = model_filename(&model_id) else {
             return false;
         };
-        let path = models_dir().join(filename);
+        let dir = models_dir();
+        let part = dir.join(format!("{filename}.part"));
+        if part.is_file() {
+            let _ = fs::remove_file(part);
+        }
+        let path = dir.join(filename);
         if path.is_file() {
             fs::remove_file(path).is_ok()
         } else {
@@ -337,7 +321,14 @@ impl SubraSpeech {
         video_id: String,
         model_id: String,
     ) -> String {
-        let folder = expand_tilde(&library_path).join(&video_id);
+        let Some(folder) = safe_video_folder(&library_path, &video_id) else {
+            return serde_json::to_string(&OpResult {
+                ok: false,
+                error: "Invalid video ID.".to_owned(),
+                cue_count: 0,
+            })
+            .unwrap_or_default();
+        };
         let vid_for_progress = video_id.clone();
 
         #[cfg(not(target_arch = "wasm32"))]
@@ -360,10 +351,13 @@ impl SubraSpeech {
 
             let Some(whisper_bin) = find_whisper_cli() else {
                 finish_inactive();
+                #[cfg(target_os = "windows")]
+                let hint = "whisper-cli not found. Install it from Settings → General.";
+                #[cfg(not(target_os = "windows"))]
+                let hint = "whisper-cli not found. Install it from Settings → General or via: brew install whisper-cpp";
                 return OpResult {
                     ok: false,
-                    error: "whisper-cli not found. Install via: brew install whisper-cpp"
-                        .to_owned(),
+                    error: hint.to_owned(),
                     cue_count: 0,
                 };
             };
@@ -406,7 +400,7 @@ impl SubraSpeech {
                 .map(|(p, _)| p)
                 .unwrap_or_else(|| PathBuf::from(crate::bin_name("ffmpeg")));
             let wav_path = folder.join(".subra_tmp_audio.wav");
-            let ff = Command::new(&ffmpeg_bin)
+            let ff = background_command(&ffmpeg_bin)
                 .args(["-y", "-i"])
                 .arg(&video_path)
                 .args(["-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le"])
@@ -444,7 +438,7 @@ impl SubraSpeech {
             });
 
             let out_prefix = folder.join("subtitles");
-            let mut child = match Command::new(&whisper_bin)
+            let mut child = match background_command(&whisper_bin)
                 .arg("-m")
                 .arg(&model_path)
                 .arg("-f")

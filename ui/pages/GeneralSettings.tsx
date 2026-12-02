@@ -1,5 +1,6 @@
 import { Scroll, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
+import { Icon, type IconName } from "../components/Icon";
 import {
   CardDivider,
   HelperText,
@@ -12,6 +13,10 @@ import {
 } from "../components/SettingsRow";
 import {
   components,
+  componentInstallErrors,
+  downloadingModelId,
+  modelDownloadBytes,
+  setupBatchRunning,
   installComponent,
   installingComponentId,
   redetectComponents,
@@ -20,27 +25,31 @@ import {
   showToast,
   switchLibraryFolder,
   updateSettings,
+  updateSettingsDebounced,
 } from "../store";
+import { t } from "../i18n";
 import { palette } from "../theme";
 
-const LANGUAGE_ITEMS = [
-  { value: "system", title: "Follow System" },
-  { value: "en", title: "English" },
-  { value: "zh-CN", title: "简体中文" },
-  { value: "zh-TW", title: "繁體中文" },
-  { value: "ja", title: "日本語" },
-];
+function languageItems() {
+  return [
+    { value: "system", title: t("general.followSystem") },
+    { value: "en", title: "English" },
+    { value: "zh-CN", title: "简体中文" },
+    { value: "zh-TW", title: "繁體中文" },
+    { value: "ja", title: "日本語" },
+  ];
+}
 
 function ComponentBadge(props: { id: string; installed: boolean }) {
-  const symbol = !props.installed
-    ? "!"
+  const iconName: IconName = !props.installed
+    ? "alert-circle"
     : props.id === "yt-dlp"
-      ? "↓"
+      ? "download"
       : props.id === "ffmpeg"
-        ? "▤"
+        ? "film"
         : props.id === "whisper-cli"
-          ? "ılı"
-          : "✦";
+          ? "waveform"
+          : "sparkles";
   return (
     <View
       style={{
@@ -54,20 +63,17 @@ function ComponentBadge(props: { id: string; installed: boolean }) {
         justifyContent: "center",
       }}
     >
-      <Text
-        style={{
-          color: props.installed ? palette.greenIconFg : palette.amber,
-          fontSize: 13,
-          fontWeight: "700",
-        }}
-      >
-        {symbol}
-      </Text>
+      <Icon
+        name={iconName}
+        size={15}
+        color={props.installed ? palette.greenIconFg : palette.amber}
+      />
     </View>
   );
 }
 
 export function GeneralSettings() {
+  const installationBusy = () => installingComponentId() !== null || setupBatchRunning() || downloadingModelId() !== null;
   return (
     <Scroll
       style={{
@@ -84,10 +90,10 @@ export function GeneralSettings() {
     >
       <View style={{ width: "100%", maxWidth: 680 }}>
         {/* Library */}
-        <SectionTitle title="Library" marginTop={0} />
+        <SectionTitle title={t("general.section.library")} marginTop={0} />
         <SettingsCard>
           <SettingsRow
-            label="Current Library"
+            label={t("general.currentLibrary")}
             right={
               <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
                 <Text style={{ color: palette.textSecondary, fontSize: 12.5 }}>
@@ -98,11 +104,9 @@ export function GeneralSettings() {
                   onPress={() => {
                     void revealLibraryFolder();
                   }}
-                  style={{ padding: 4, borderRadius: 5 }}
+                  style={{ padding: 5, borderRadius: 5 }}
                 >
-                  <Text style={{ color: palette.textSecondary, fontSize: 14 }}>
-                    📁
-                  </Text>
+                  <Icon name="folder" size={15} color={palette.textSecondary} />
                 </Button>
                 <Button
                   testID="switch-library-btn"
@@ -127,7 +131,7 @@ export function GeneralSettings() {
                       fontWeight: "500",
                     }}
                   >
-                    Switch
+                    {t("common.switch")}
                   </Text>
                   <View
                     style={{
@@ -139,27 +143,25 @@ export function GeneralSettings() {
                       justifyContent: "center",
                     }}
                   >
-                    <Text style={{ color: palette.textSecondary, fontSize: 11 }}>
-                      ⌄
-                    </Text>
+                    <Icon name="chevron-down" size={12} color={palette.textSecondary} />
                   </View>
                 </Button>
               </View>
             }
           />
         </SettingsCard>
-        <HelperText text="Each video is a folder in the library. Videos, covers, subtitles, and item.json are plain files. Switching libraries stops tasks in progress." />
+        <HelperText text={t("general.libraryHelper")} />
 
         {/* Language */}
-        <SectionTitle title="Language" />
+        <SectionTitle title={t("general.section.language")} />
         <SettingsCard>
           <SettingsRow
-            label="App Language"
+            label={t("general.appLanguage")}
             right={
               <SubraSelect
                 value={settings().appLanguage}
-                items={LANGUAGE_ITEMS}
-                accessibilityLabel="App Language"
+                items={languageItems()}
+                accessibilityLabel={t("general.appLanguage")}
                 onChange={(value) => updateSettings({ appLanguage: value })}
               />
             }
@@ -167,14 +169,14 @@ export function GeneralSettings() {
         </SettingsCard>
 
         {/* Update */}
-        <SectionTitle title="Update" />
+        <SectionTitle title={t("general.section.update")} />
         <SettingsCard>
           <SettingsRow
-            label="Check for Updates Automatically"
+            label={t("general.autoCheckUpdates")}
             right={
               <SubraSwitch
                 checked={settings().autoCheckUpdates}
-                accessibilityLabel="Check for Updates Automatically"
+                accessibilityLabel={t("general.autoCheckUpdates")}
                 onChange={(checked) =>
                   updateSettings({ autoCheckUpdates: checked })
                 }
@@ -183,13 +185,16 @@ export function GeneralSettings() {
           />
           <CardDivider />
           <SettingsRow
-            label={`Current version ${settings().appVersion}`}
+            label={t("general.currentVersion", { version: settings().appVersion })}
             right={
               <SubraButton
                 testID="check-updates-btn"
-                label="Check for Updates..."
+                label={t("general.checkUpdates")}
                 onPress={() =>
-                  showToast(`Subra ${settings().appVersion} is up to date`)
+                  showToast(
+                    t("toast.upToDate", { version: settings().appVersion }),
+                    "success",
+                  )
                 }
               />
             }
@@ -197,14 +202,14 @@ export function GeneralSettings() {
         </SettingsCard>
 
         {/* Playback */}
-        <SectionTitle title="Playback" />
+        <SectionTitle title={t("general.section.playback")} />
         <SettingsCard>
           <SettingsRow
-            label="Full Screen When Opening Videos"
+            label={t("general.fullscreenOnOpen")}
             right={
               <SubraSwitch
                 checked={settings().fullscreenOnOpen}
-                accessibilityLabel="Full Screen When Opening Videos"
+                accessibilityLabel={t("general.fullscreenOnOpen")}
                 onChange={(checked) =>
                   updateSettings({ fullscreenOnOpen: checked })
                 }
@@ -214,7 +219,7 @@ export function GeneralSettings() {
         </SettingsCard>
 
         {/* Components */}
-        <SectionTitle title="Components" />
+        <SectionTitle title={t("general.section.components")} />
         <SettingsCard>
           {components().map((comp, idx) => (
             <View>
@@ -244,10 +249,19 @@ export function GeneralSettings() {
                       {comp.name}
                     </Text>
                     <Text style={{ color: palette.textMuted, fontSize: 11.5 }}>
-                      {comp.installed
+                      {installingComponentId() === comp.id
+                        ? comp.id === "whisper-model"
+                          ? `Downloading model… ${(modelDownloadBytes() / 1048576).toFixed(1)} MiB saved`
+                          : "Installing… Downloads retry automatically."
+                        : comp.installed
                         ? `${comp.version} · ${comp.source}`
                         : `Not installed · ${comp.description || "Required component"}`}
                     </Text>
+                    {componentInstallErrors()[comp.id] ? (
+                      <Text testID={`component-error-${comp.id}`} style={{ color: palette.amber, fontSize: 11.5 }}>
+                        {componentInstallErrors()[comp.id]}
+                      </Text>
+                    ) : null}
                   </View>
                 </View>
 
@@ -255,13 +269,13 @@ export function GeneralSettings() {
                   {!comp.installed ? (
                     <Button
                       testID={`install-component-${comp.id}`}
-                      disabled={installingComponentId() !== null}
+                      disabled={installationBusy()}
                       onPress={() => {
                         void installComponent(comp.id, comp.name);
                       }}
                       style={{
                         backgroundColor:
-                          installingComponentId() !== null
+                          installationBusy()
                             ? palette.buttonDisabledBg
                             : palette.amber,
                         borderRadius: 7,
@@ -274,7 +288,7 @@ export function GeneralSettings() {
                       <Text
                         style={{
                           color:
-                            installingComponentId() !== null
+                            installationBusy()
                               ? palette.textMuted
                               : "#1B160C",
                           fontSize: 12.5,
@@ -282,23 +296,25 @@ export function GeneralSettings() {
                         }}
                       >
                         {installingComponentId() === comp.id
-                          ? "Installing..."
-                          : "Install"}
+                          ? t("common.installing")
+                          : componentInstallErrors()[comp.id]
+                            ? t("common.retry")
+                            : t("common.install")}
                       </Text>
                     </Button>
                   ) : (
                     <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
                       <Text style={{ color: palette.greenIconFg, fontSize: 12, fontWeight: "500" }}>
-                        Ready
+                        {t("common.ready")}
                       </Text>
                       {comp.id === "yt-dlp" ? (
                         <SubraButton
                           label={
                             installingComponentId() === comp.id
-                              ? "Updating..."
-                              : "Update"
+                              ? t("common.updating")
+                              : t("common.update")
                           }
-                          disabled={installingComponentId() !== null}
+                          disabled={installationBusy()}
                           onPress={() => {
                             void installComponent(comp.id, comp.name);
                           }}
@@ -329,8 +345,7 @@ export function GeneralSettings() {
               lineHeight: 16,
             }}
           >
-            Subra checks yt-dlp, FFmpeg, whisper-cli, and Whisper models on startup.
-            Missing components can be installed automatically on macOS and Windows.
+            {t("general.componentsHelper")}
           </Text>
           <Button
             testID="detect-again-btn"
@@ -344,22 +359,22 @@ export function GeneralSettings() {
                 fontWeight: "500",
               }}
             >
-              Detect Again
+              {t("general.detectAgain")}
             </Text>
           </Button>
         </View>
 
         {/* Network */}
-        <SectionTitle title="Network" />
+        <SectionTitle title={t("general.section.network")} />
         <SettingsCard>
           <SettingsRow
-            label="HTTP / SOCKS Proxy"
-            description="Optional proxy URL used by yt-dlp and model downloads."
+            label={t("general.proxyLabel")}
+            description={t("general.proxyDesc")}
             right={
               <Input
                 value={settings().networkProxy}
                 placeholder="http://127.0.0.1:7890"
-                onChange={({ value }) => updateSettings({ networkProxy: value })}
+                onChange={({ value }) => updateSettingsDebounced({ networkProxy: value })}
                 style={{
                   width: 220,
                   color: palette.textPrimary,

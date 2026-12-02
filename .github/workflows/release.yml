@@ -63,23 +63,25 @@ jobs:
           irm https://nsh.dev/install.ps1 | iex
           echo "$env:LOCALAPPDATA\nsh\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Check & Package Windows app
+      - name: Install NSIS compiler
         shell: pwsh
         run: |
-          nsh check
-          nsh package --target windows --out dist
-          $zip = Get-ChildItem -Path dist -Filter *.zip | Select-Object -First 1
-          if ($zip) {
-            Copy-Item $zip.FullName dist\Subra-windows-x64.zip -Force
-          } else {
-            Compress-Archive -Path dist\Subra\* -DestinationPath dist\Subra-windows-x64.zip -Force
-          }
+          choco install nsis --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Test and build Windows installer
+        shell: pwsh
+        run: |
+          ./scripts/package-windows.ps1
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
           name: Subra-windows-x64
-          path: dist/Subra-windows-x64.zip
+          path: |
+            dist/windows/*-Setup.exe
+            dist/windows/*-portable.zip
+            dist/windows/SHA256SUMS.txt
 
       - name: Attach to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -91,4 +93,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             gh release create "$env:GITHUB_REF_NAME" --title "Subra $env:GITHUB_REF_NAME" --generate-notes
           }
-          gh release upload "$env:GITHUB_REF_NAME" dist\Subra-windows-x64.zip --clobber
+          $setup = @(Get-ChildItem dist/windows -Filter '*-Setup.exe')
+          $portable = @(Get-ChildItem dist/windows -Filter '*-portable.zip')
+          if ($setup.Count -ne 1 -or $portable.Count -ne 1) { throw 'Expected one installer and portable ZIP' }
+          gh release upload "$env:GITHUB_REF_NAME" $setup[0].FullName $portable[0].FullName dist/windows/SHA256SUMS.txt --clobber

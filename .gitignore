@@ -1,4 +1,5 @@
 .nsh/
 target/
 dist/
+downloads/
 .DS_Store

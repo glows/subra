@@ -1,4 +1,5 @@
 import { SubraTranslate } from "subra/native";
+import { t } from "./i18n";
 import type { AiProviderConfig, SubtitleCue, SubraSettings } from "./types";
 
 const TARGET_LANG_LABELS: Record<string, string> = {
@@ -76,12 +77,27 @@ function parseTranslatedLines(raw: string, expectedCount: number): string[] {
   return lines.slice(0, expectedCount);
 }
 
-async function translateBatch(
-  provider: AiProviderConfig,
-  systemPrompt: string,
-  lines: string[],
-  contextSummary: string,
-): Promise<string[]> {
+const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error(t("error.translationCancelled")));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error(t("error.translationCancelled")));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function buildProviderHeaders(provider: AiProviderConfig): Record<string, string> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
@@ -93,7 +109,97 @@ async function translateBatch(
       headers[h.key.trim()] = h.value;
     }
   }
+  return headers;
+}
 
+async function fetchChatCompletion(params: {
+  provider: AiProviderConfig;
+  body: Record<string, unknown>;
+  timeoutMs: number;
+  maxRetries?: number;
+  signal?: AbortSignal;
+}): Promise<string> {
+  const { provider, body, timeoutMs, maxRetries = 2, signal } = params;
+  const url = `${provider.baseUrl.replace(/\/+$/, "")}/chat/completions`;
+  const headers = buildProviderHeaders(provider);
+  const payload = JSON.stringify(body);
+
+  let lastError: Error | null = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (signal?.aborted) {
+      throw new Error(t("error.translationCancelled"));
+    }
+
+    const controller = new AbortController();
+    const onParentAbort = () => controller.abort();
+    signal?.addEventListener("abort", onParentAbort, { once: true });
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers,
+        body: payload,
+        signal: controller.signal,
+      });
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        const err = new Error(
+          `HTTP ${res.status}: ${errText.slice(0, 140) || res.statusText}`,
+        );
+        if (RETRYABLE_STATUS.has(res.status) && attempt < maxRetries) {
+          lastError = err;
+          const retryAfter = Number(res.headers.get("retry-after"));
+          const delayMs =
+            Number.isFinite(retryAfter) && retryAfter > 0
+              ? Math.min(15000, retryAfter * 1000)
+              : 1000 * (attempt + 1) * 1.5;
+          await sleep(delayMs, signal);
+          continue;
+        }
+        throw err;
+      }
+
+      const data = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const content = (data?.choices?.[0]?.message?.content ?? "").trim();
+      if (!content) {
+        throw new Error(t("error.emptyAiResponse"));
+      }
+      return content;
+    } catch (err) {
+      if (signal?.aborted) {
+        throw new Error(t("error.translationCancelled"));
+      }
+      const isAbort = err instanceof Error && err.name === "AbortError";
+      lastError = isAbort
+        ? new Error(t("error.requestTimeout", { secs: Math.round(timeoutMs / 1000) }))
+        : err instanceof Error
+          ? err
+          : new Error(String(err));
+      if (attempt < maxRetries) {
+        await sleep(1000 * (attempt + 1) * 1.5, signal);
+        continue;
+      }
+      throw lastError;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onParentAbort);
+    }
+  }
+
+  throw lastError ?? new Error("AI request failed");
+}
+
+async function translateBatch(
+  provider: AiProviderConfig,
+  systemPrompt: string,
+  lines: string[],
+  contextSummary: string,
+  signal?: AbortSignal,
+): Promise<string[]> {
   const userPayload = [
     contextSummary ? `Video context:\n${contextSummary}\n` : "",
     `Translate the following ${lines.length} subtitle lines in order.`,
@@ -116,27 +222,13 @@ async function translateBatch(
     body["reasoning_effort"] = provider.reasoningEffort.toLowerCase();
   }
 
-  const url = `${provider.baseUrl.replace(/\/+$/, "")}/chat/completions`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body),
+  const content = await fetchChatCompletion({
+    provider,
+    body,
+    timeoutMs: 45_000,
+    maxRetries: 2,
+    signal,
   });
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    throw new Error(
-      `HTTP ${res.status}: ${errText.slice(0, 140) || res.statusText}`,
-    );
-  }
-
-  const data = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-  const content = data?.choices?.[0]?.message?.content ?? "";
-  if (!content.trim()) {
-    throw new Error("Empty response from AI provider");
-  }
   return parseTranslatedLines(content, lines.length);
 }
 
@@ -146,20 +238,22 @@ export async function translateSubtitles(params: {
   videoTitle: string;
   cues: SubtitleCue[];
   settings: SubraSettings;
+  signal?: AbortSignal;
   onProgress: (done: number, total: number, updatedCues: SubtitleCue[]) => void;
 }): Promise<{
   cues: SubtitleCue[];
   cacheStats: { sentences: number; bytes: number };
   cachedHits: number;
+  failedCount: number;
+  cancelled: boolean;
+  firstError: string;
 }> {
   const provider = resolveActiveProvider(params.settings);
   if (!provider) {
-    throw new Error(
-      "No enabled AI Provider. Enable one in Settings → AI Providers.",
-    );
+    throw new Error(t("error.noAiProvider"));
   }
   if (!provider.baseUrl.trim()) {
-    throw new Error(`Provider "${provider.name}" is missing a Base URL.`);
+    throw new Error(t("error.missingBaseUrl", { name: provider.name }));
   }
 
   const langLabel =
@@ -219,38 +313,65 @@ export async function translateSubtitles(params: {
   const newCacheEntries: Record<string, string> = {};
   const concurrency = Math.max(1, Math.min(16, provider.maxConcurrency || 5));
   let cursor = 0;
+  let failedCount = 0;
+  let firstError = "";
+  let translatedNewCount = 0;
 
   async function worker() {
     while (cursor < batches.length) {
+      if (params.signal?.aborted) break;
       const batchIdx = cursor++;
       const indices = batches[batchIdx];
       const sourceLines = indices.map((i) => workingCues[i].text);
-      const translated = await translateBatch(
-        provider!,
-        systemPrompt,
-        sourceLines,
-        contextSummary,
-      );
-      for (let j = 0; j < indices.length; j++) {
-        const cueIdx = indices[j];
-        const tr = translated[j] ?? "";
-        if (tr) {
-          workingCues[cueIdx] = { ...workingCues[cueIdx], translation: tr };
-          newCacheEntries[keys[cueIdx]] = tr;
+      try {
+        const translated = await translateBatch(
+          provider!,
+          systemPrompt,
+          sourceLines,
+          contextSummary,
+          params.signal,
+        );
+        for (let j = 0; j < indices.length; j++) {
+          const cueIdx = indices[j];
+          const tr = translated[j] ?? "";
+          if (tr) {
+            workingCues[cueIdx] = { ...workingCues[cueIdx], translation: tr };
+            newCacheEntries[keys[cueIdx]] = tr;
+            translatedNewCount++;
+          } else {
+            failedCount++;
+          }
+        }
+        completed += indices.length;
+        params.onProgress(completed, total, [...workingCues]);
+      } catch (err) {
+        if (params.signal?.aborted) break;
+        failedCount += indices.length;
+        if (!firstError) {
+          firstError = err instanceof Error ? err.message : String(err);
         }
       }
-      completed += indices.length;
-      params.onProgress(completed, total, [...workingCues]);
     }
   }
 
-  await Promise.all(
-    Array.from({ length: Math.min(concurrency, Math.max(1, batches.length)) }, () =>
-      worker(),
-    ),
-  );
+  try {
+    await Promise.all(
+      Array.from(
+        { length: Math.min(concurrency, Math.max(1, batches.length)) },
+        () => worker(),
+      ),
+    );
+  } finally {
+    // Always persist any completed translations so quota and progress are never lost
+    if (translatedNewCount > 0 || cachedHits > 0) {
+      SubraTranslate.saveBilingualSubtitles(
+        params.libraryPath,
+        params.videoId,
+        JSON.stringify(workingCues),
+      );
+    }
+  }
 
-  // 3. Persist cache & bilingual SRT
   const statsRaw = SubraTranslate.saveCacheEntries(
     JSON.stringify(newCacheEntries),
   );
@@ -259,13 +380,18 @@ export async function translateSubtitles(params: {
     bytes: number;
   };
 
-  SubraTranslate.saveBilingualSubtitles(
-    params.libraryPath,
-    params.videoId,
-    JSON.stringify(workingCues),
-  );
+  if (failedCount > 0 && translatedNewCount === 0 && cachedHits === 0 && !params.signal?.aborted) {
+    throw new Error(firstError || t("error.allBatchesFailed"));
+  }
 
-  return { cues: workingCues, cacheStats, cachedHits };
+  return {
+    cues: workingCues,
+    cacheStats,
+    cachedHits,
+    failedCount,
+    cancelled: Boolean(params.signal?.aborted),
+    firstError,
+  };
 }
 
 function fmtTimestamp(secs: number): string {
@@ -284,12 +410,10 @@ export async function summarizeVideoSubtitles(params: {
 }): Promise<string> {
   const provider = resolveActiveProvider(params.settings);
   if (!provider) {
-    throw new Error(
-      "No enabled AI Provider. Enable one in Settings → AI Providers.",
-    );
+    throw new Error(t("error.noAiProvider"));
   }
   if (!provider.baseUrl.trim()) {
-    throw new Error(`Provider "${provider.name}" is missing a Base URL.`);
+    throw new Error(t("error.missingBaseUrl", { name: provider.name }));
   }
 
   const langLabel =
@@ -301,18 +425,6 @@ export async function summarizeVideoSubtitles(params: {
     .filter((c) => c.text.trim().length > 0)
     .map((c) => `[${fmtTimestamp(c.startSecs)}] ${c.text.trim()}`);
   const transcript = lines.join("\n").slice(0, 28000);
-
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  if (provider.apiKey.trim()) {
-    headers["Authorization"] = `Bearer ${provider.apiKey.trim()}`;
-  }
-  for (const h of provider.customHeaders) {
-    if (h.key.trim()) {
-      headers[h.key.trim()] = h.value;
-    }
-  }
 
   const systemPrompt = `You are a concise, insightful video analyst. Summarize the video transcript in ${langLabel}.
 Format your answer clearly in plain readable sections:
@@ -334,27 +446,12 @@ Format your answer clearly in plain readable sections:
     body["reasoning_effort"] = provider.reasoningEffort.toLowerCase();
   }
 
-  const url = `${provider.baseUrl.replace(/\/+$/, "")}/chat/completions`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body),
+  const summary = await fetchChatCompletion({
+    provider,
+    body,
+    timeoutMs: 90_000,
+    maxRetries: 1,
   });
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    throw new Error(
-      `HTTP ${res.status}: ${errText.slice(0, 140) || res.statusText}`,
-    );
-  }
-
-  const data = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-  const summary = (data?.choices?.[0]?.message?.content ?? "").trim();
-  if (!summary) {
-    throw new Error("Empty summary returned by AI provider");
-  }
 
   SubraTranslate.saveSummary(params.libraryPath, params.videoId, summary);
   return summary;
