@@ -75,6 +75,7 @@ function loadInitialSettings(): SubraSettings {
 
   return {
     ...base,
+    appVersion: DEFAULT_SETTINGS.appVersion,
     downloadedWhisperModels: realModels,
     selectedWhisperModel: realModels.includes(base.selectedWhisperModel)
       ? base.selectedWhisperModel

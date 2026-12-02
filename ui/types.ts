@@ -240,7 +240,7 @@ export const DEFAULT_SETTINGS: SubraSettings = {
   videoCount: 0,
   appLanguage: "system",
   autoCheckUpdates: true,
-  appVersion: "1.0.0",
+  appVersion: "1.1.0",
   fullscreenOnOpen: false,
   networkProxy: "",
 
