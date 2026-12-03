@@ -148,40 +148,41 @@ export function Sidebar() {
             justifyContent: "flex-end",
           }}
         >
-          <Button
-            testID="sidebar-collapse-btn"
-            desktop={{ windowDrag: false }}
-            tooltip={
-              <Tooltip
-                placement="bottom"
-                class="transition-opacity duration-150"
-                startingClass="opacity-0"
-                endingClass="opacity-0"
-                style={{
-                  backgroundColor: "#1E201D",
-                  borderColor: "#3A3D37",
-                  borderWidth: 1,
-                  borderRadius: 6,
-                  paddingLeft: 8,
-                  paddingRight: 8,
-                  paddingTop: 4,
-                  paddingBottom: 4,
-                }}
-              >
-                <Text style={{ color: palette.textSecondary, fontSize: 11.5 }}>
-                  {t("sidebar.hide")}
-                </Text>
-              </Tooltip>
-            }
-            onPress={toggleSidebar}
-            style={{
-              padding: 5,
-              borderRadius: 6,
-              backgroundColor: "transparent",
-            }}
-          >
-            <Icon name="panel-left" size={14} color={palette.textMuted} />
-          </Button>
+          <View desktop={{ windowDrag: false }}>
+            <Button
+              testID="sidebar-collapse-btn"
+              tooltip={
+                <Tooltip
+                  placement="bottom"
+                  class="transition-opacity duration-150"
+                  startingClass="opacity-0"
+                  endingClass="opacity-0"
+                  style={{
+                    backgroundColor: "#1E201D",
+                    borderColor: "#3A3D37",
+                    borderWidth: 1,
+                    borderRadius: 6,
+                    paddingLeft: 8,
+                    paddingRight: 8,
+                    paddingTop: 4,
+                    paddingBottom: 4,
+                  }}
+                >
+                  <Text style={{ color: palette.textSecondary, fontSize: 11.5 }}>
+                    {t("sidebar.hide")}
+                  </Text>
+                </Tooltip>
+              }
+              onPress={toggleSidebar}
+              style={{
+                padding: 5,
+                borderRadius: 6,
+                backgroundColor: "transparent",
+              }}
+            >
+              <Icon name="panel-left" size={14} color={palette.textMuted} />
+            </Button>
+          </View>
         </View>
 
         {/* Library Switcher */}
