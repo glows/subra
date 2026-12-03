@@ -114,11 +114,232 @@ fn detect_source_from_url(url: &str) -> &'static str {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn format_selector(quality: &str) -> &'static str {
+    // Prefer H.264 (avc1) + AAC (mp4a) in MP4 so videos play natively in Windows Media Foundation
+    // and macOS AVFoundation without requiring third-party AV1/VP9 codec extensions.
     match quality {
-        "1080p" => "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/bv*[height<=1080]+ba/b",
-        "720p" => "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/bv*[height<=720]+ba/b",
-        "audio" => "ba[ext=m4a]/ba",
-        _ => "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b",
+        "1080p" => "bv*[height<=1080][vcodec^=avc1][ext=mp4]+ba[acodec^=mp4a][ext=m4a]/bv*[height<=1080][vcodec^=avc1]+ba[acodec^=mp4a]/b[height<=1080][vcodec^=avc1][ext=mp4]/bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/bv*[height<=1080]+ba/b",
+        "720p" => "bv*[height<=720][vcodec^=avc1][ext=mp4]+ba[acodec^=mp4a][ext=m4a]/bv*[height<=720][vcodec^=avc1]+ba[acodec^=mp4a]/b[height<=720][vcodec^=avc1][ext=mp4]/bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/bv*[height<=720]+ba/b",
+        "audio" => "ba[acodec^=mp4a][ext=m4a]/ba[ext=m4a]/ba",
+        _ => "bv*[vcodec^=avc1][ext=mp4]+ba[acodec^=mp4a][ext=m4a]/bv*[vcodec^=avc1]+ba[acodec^=mp4a]/b[vcodec^=avc1][ext=mp4]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b",
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn probe_codecs(video_path: &Path) -> (String, String) {
+    let ffprobe_bin = crate::resolve_binary_with_source("ffprobe")
+        .map(|(p, _)| p)
+        .unwrap_or_else(|| PathBuf::from(crate::bin_name("ffprobe")));
+    let Ok(out) = background_command(&ffprobe_bin)
+        .args([
+            "-v",
+            "quiet",
+            "-print_format",
+            "json",
+            "-show_streams",
+        ])
+        .arg(video_path)
+        .output()
+    else {
+        return (String::new(), String::new());
+    };
+    if !out.status.success() {
+        return (String::new(), String::new());
+    }
+    let Ok(val) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else {
+        return (String::new(), String::new());
+    };
+    let mut vcodec = String::new();
+    let mut acodec = String::new();
+    if let Some(streams) = val.get("streams").and_then(|s| s.as_array()) {
+        for stream in streams {
+            let kind = stream.get("codec_type").and_then(|t| t.as_str()).unwrap_or("");
+            let codec = stream
+                .get("codec_name")
+                .and_then(|c| c.as_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if kind == "video" && vcodec.is_empty() {
+                vcodec = codec;
+            } else if kind == "audio" && acodec.is_empty() {
+                acodec = codec;
+            }
+        }
+    }
+    (vcodec, acodec)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn ensure_compatible_mp4(item_dir: &Path, video_file: &str) -> String {
+    let src_path = item_dir.join(video_file);
+    let ext = src_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    if ext == "m4a" {
+        return video_file.to_owned();
+    }
+
+    let (vcodec, acodec) = probe_codecs(&src_path);
+    let video_ok = vcodec.is_empty() || vcodec == "h264";
+    let audio_ok = acodec.is_empty() || acodec == "aac" || acodec == "mp3";
+    if video_ok && audio_ok && ext == "mp4" {
+        return video_file.to_owned();
+    }
+
+    set_dl_progress(|p| {
+        p.stage = "Converting to compatible MP4...".to_owned();
+        p.percent = 99.0;
+        p.speed.clear();
+        p.eta.clear();
+    });
+
+    let ffmpeg_bin = crate::resolve_binary_with_source("ffmpeg")
+        .map(|(p, _)| p)
+        .unwrap_or_else(|| PathBuf::from(crate::bin_name("ffmpeg")));
+    let tmp_out = item_dir.join("video.compat.mp4");
+    let mut cmd = background_command(&ffmpeg_bin);
+    cmd.args(["-y", "-i"]).arg(&src_path);
+    if video_ok {
+        cmd.args(["-c:v", "copy"]);
+    } else {
+        cmd.args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p"]);
+    }
+    if audio_ok {
+        cmd.args(["-c:a", "copy"]);
+    } else {
+        cmd.args(["-c:a", "aac", "-b:a", "192k"]);
+    }
+    cmd.args(["-movflags", "+faststart"]).arg(&tmp_out);
+
+    let ok = cmd
+        .output()
+        .map(|o| o.status.success() && tmp_out.exists())
+        .unwrap_or(false);
+    if !ok {
+        let _ = fs::remove_file(&tmp_out);
+        return video_file.to_owned();
+    }
+
+    let final_path = item_dir.join("video.mp4");
+    if src_path != final_path {
+        let _ = fs::remove_file(&src_path);
+    }
+    if fs::rename(&tmp_out, &final_path).is_ok() {
+        "video.mp4".to_owned()
+    } else {
+        let _ = fs::remove_file(&tmp_out);
+        video_file.to_owned()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_subtitle_download_error(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("unable to download video subtitles")
+        || (lower.contains("subtitle") && lower.contains("429"))
+        || (lower.contains("subtitles") && lower.contains("http error"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run_ytdlp_download(
+    ytdlp: &Path,
+    output_template: &Path,
+    quality: &str,
+    download_subs: bool,
+    proxy: &str,
+    url: &str,
+) -> Result<(), String> {
+    let mut dl_cmd = background_command(ytdlp);
+    dl_cmd
+        .args([
+            "--no-playlist",
+            "--no-warnings",
+            "--newline",
+            "--progress",
+            "-f",
+            format_selector(quality),
+            "--merge-output-format",
+            "mp4",
+            "--write-thumbnail",
+            "--convert-thumbnails",
+            "jpg",
+            "-o",
+        ])
+        .arg(output_template);
+
+    if download_subs {
+        dl_cmd.args([
+            "--write-subs",
+            "--write-auto-subs",
+            "--sub-format",
+            "vtt/srt/best",
+            "--sub-langs",
+            "en,zh-Hans",
+            "--sleep-subtitles",
+            "1",
+        ]);
+    }
+    if !proxy.trim().is_empty() {
+        dl_cmd.args(["--proxy", proxy.trim()]);
+    }
+    dl_cmd
+        .arg(url)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = dl_cmd
+        .spawn()
+        .map_err(|e| format!("Failed to run yt-dlp: {e}"))?;
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+
+    let stderr_handle = std::thread::spawn(move || {
+        let mut last_err = String::new();
+        if let Some(err_stream) = stderr {
+            let reader = BufReader::new(err_stream);
+            for line in reader.lines().map_while(Result::ok) {
+                if !line.trim().is_empty() {
+                    last_err = line;
+                }
+            }
+        }
+        last_err
+    });
+
+    if let Some(out_stream) = stdout {
+        let reader = BufReader::new(out_stream);
+        for line in reader.lines().map_while(Result::ok) {
+            if let Some((pct, speed, eta)) = parse_ytdlp_progress_line(&line) {
+                set_dl_progress(|p| {
+                    p.stage = "Downloading media...".to_owned();
+                    p.percent = pct;
+                    p.speed = speed;
+                    p.eta = eta;
+                });
+            } else if line.contains("[Merger]") || line.contains("[Fixup") {
+                set_dl_progress(|p| {
+                    p.stage = "Merging audio & video...".to_owned();
+                    p.percent = 99.0;
+                    p.speed.clear();
+                    p.eta.clear();
+                });
+            }
+        }
+    }
+
+    let status = child
+        .wait()
+        .map_err(|e| format!("Failed waiting for yt-dlp: {e}"))?;
+    let last_stderr = stderr_handle.join().unwrap_or_default();
+
+    if status.success() {
+        Ok(())
+    } else if last_stderr.trim().is_empty() {
+        Err("yt-dlp download failed".to_owned())
+    } else {
+        Err(last_stderr)
     }
 }
 
@@ -462,122 +683,49 @@ impl SubraDownloader {
             });
 
             let output_template = item_dir.join("video.%(ext)s");
-            let mut dl_cmd = background_command(&ytdlp);
-            dl_cmd
-                .args([
-                    "--no-playlist",
-                    "--no-warnings",
-                    "--newline",
-                    "--progress",
-                    "-f",
-                    format_selector(&quality),
-                    "--merge-output-format",
-                    "mp4",
-                    "--write-thumbnail",
-                    "--convert-thumbnails",
-                    "jpg",
-                    "-o",
-                ])
-                .arg(&output_template);
-
-            if download_subs {
-                dl_cmd.args([
-                    "--write-subs",
-                    "--write-auto-subs",
-                    "--sub-format",
-                    "srt",
-                    "--sub-langs",
-                    "en.*,en,zh-Hans,zh.*",
-                ]);
-            }
-            if !proxy.trim().is_empty() {
-                dl_cmd.args(["--proxy", proxy.trim()]);
-            }
-            dl_cmd
-                .arg(&trimmed)
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
-
-            let mut child = match dl_cmd.spawn() {
-                Ok(c) => c,
-                Err(e) => {
-                    finish_dl();
-                    return DownloadResult {
-                        ok: false,
-                        error: format!("Failed to run yt-dlp: {e}"),
-                        item: None,
-                    };
+            let dl_result = match run_ytdlp_download(
+                &ytdlp,
+                &output_template,
+                &quality,
+                download_subs,
+                &proxy,
+                &trimmed,
+            ) {
+                Ok(()) => Ok(()),
+                Err(err) if download_subs && is_subtitle_download_error(&err) => {
+                    // YouTube frequently rate-limits timedtext/subtitle requests (HTTP 429).
+                    // Retry without subtitles so the video still downloads cleanly; users can
+                    // transcribe locally with Whisper afterwards.
+                    set_dl_progress(|p| {
+                        p.stage = "Subtitles rate-limited, downloading video...".to_owned();
+                        p.percent = 5.0;
+                        p.speed.clear();
+                        p.eta.clear();
+                    });
+                    run_ytdlp_download(
+                        &ytdlp,
+                        &output_template,
+                        &quality,
+                        false,
+                        &proxy,
+                        &trimmed,
+                    )
                 }
+                Err(err) => Err(err),
             };
 
-            let stdout = child.stdout.take();
-            let stderr = child.stderr.take();
-
-            let stderr_handle = std::thread::spawn(move || {
-                let mut last_err = String::new();
-                if let Some(err_stream) = stderr {
-                    let reader = BufReader::new(err_stream);
-                    for line in reader.lines().map_while(Result::ok) {
-                        if !line.trim().is_empty() {
-                            last_err = line;
-                        }
-                    }
-                }
-                last_err
-            });
-
-            if let Some(out_stream) = stdout {
-                let reader = BufReader::new(out_stream);
-                for line in reader.lines().map_while(Result::ok) {
-                    if let Some((pct, speed, eta)) = parse_ytdlp_progress_line(&line) {
-                        set_dl_progress(|p| {
-                            p.stage = "Downloading media...".to_owned();
-                            p.percent = pct;
-                            p.speed = speed;
-                            p.eta = eta;
-                        });
-                    } else if line.contains("[Merger]") || line.contains("[Fixup") {
-                        set_dl_progress(|p| {
-                            p.stage = "Merging audio & video...".to_owned();
-                            p.percent = 99.0;
-                            p.speed.clear();
-                            p.eta.clear();
-                        });
-                    }
-                }
-            }
-
-            let status = child.wait();
-            let last_stderr = stderr_handle.join().unwrap_or_default();
-
-            match status {
-                Ok(s) if s.success() => {}
-                Ok(_) => {
-                    finish_dl();
-                    let msg = if last_stderr.trim().is_empty() {
-                        "yt-dlp download failed".to_owned()
-                    } else {
-                        last_stderr
-                    };
-                    return DownloadResult {
-                        ok: false,
-                        error: msg,
-                        item: None,
-                    };
-                }
-                Err(e) => {
-                    finish_dl();
-                    return DownloadResult {
-                        ok: false,
-                        error: format!("Failed waiting for yt-dlp: {e}"),
-                        item: None,
-                    };
-                }
+            if let Err(msg) = dl_result {
+                finish_dl();
+                return DownloadResult {
+                    ok: false,
+                    error: msg,
+                    item: None,
+                };
             }
 
             let (video_file_opt, cover_file, subtitle_file) =
                 normalize_downloaded_assets(&item_dir);
-            let Some(video_file) = video_file_opt else {
+            let Some(raw_video_file) = video_file_opt else {
                 finish_dl();
                 return DownloadResult {
                     ok: false,
@@ -586,6 +734,7 @@ impl SubraDownloader {
                 };
             };
 
+            let video_file = ensure_compatible_mp4(&item_dir, &raw_video_file);
             let video_path = item_dir.join(&video_file);
             let file_size_bytes = fs::metadata(&video_path).map(|m| m.len()).unwrap_or(0);
             let (probed_duration, width, height) = probe_media(&video_path);
@@ -667,5 +816,15 @@ mod tests {
         assert!((pct - 42.5).abs() < 0.01);
         assert_eq!(speed, "3.20MiB/s");
         assert_eq!(eta, "00:18");
+    }
+
+    #[test]
+    fn detects_subtitle_rate_limit_errors() {
+        assert!(is_subtitle_download_error(
+            "ERROR: Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests"
+        ));
+        assert!(!is_subtitle_download_error(
+            "ERROR: Video unavailable"
+        ));
     }
 }

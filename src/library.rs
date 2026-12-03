@@ -437,7 +437,7 @@ fn parse_srt_or_vtt(content: &str) -> Vec<SubtitleCue> {
         .trim_start_matches('\u{feff}')
         .replace("\r\n", "\n")
         .replace('\r', "\n");
-    let mut cues = Vec::new();
+    let mut cues: Vec<SubtitleCue> = Vec::new();
     for block in normalized.split("\n\n") {
         let lines: Vec<&str> = block
             .lines()
@@ -469,13 +469,24 @@ fn parse_srt_or_vtt(content: &str) -> Vec<SubtitleCue> {
         else {
             continue;
         };
-        let text_lines: Vec<String> = lines[t_idx + 1..]
+        let mut text_lines: Vec<String> = lines[t_idx + 1..]
             .iter()
             .map(|l| strip_subtitle_tags(l))
             .filter(|l| !l.is_empty())
             .collect();
         if text_lines.is_empty() {
             continue;
+        }
+        // YouTube auto-generated VTT uses rolling 2-line cues where line 1 repeats
+        // the previous cue's text and line 2 introduces the new spoken line.
+        if text_lines.len() >= 2 {
+            if let Some(prev) = cues.last() {
+                if prev.translation.is_empty()
+                    && (text_lines[0] == prev.text || prev.text.ends_with(&text_lines[0]))
+                {
+                    text_lines.remove(0);
+                }
+            }
         }
         let (text, translation) = if text_lines.len() >= 2 {
             if looks_like_wrapped_continuation(&text_lines[0], &text_lines[1]) {
@@ -486,6 +497,12 @@ fn parse_srt_or_vtt(content: &str) -> Vec<SubtitleCue> {
         } else {
             (text_lines[0].clone(), String::new())
         };
+        if let Some(prev) = cues.last_mut() {
+            if prev.text == text && prev.translation == translation {
+                prev.end_secs = prev.end_secs.max(end_secs);
+                continue;
+            }
+        }
         cues.push(SubtitleCue {
             index: cues.len() + 1,
             start_secs,
@@ -677,5 +694,16 @@ mod tests {
         assert_eq!(cues[0].translation, "");
         assert_eq!(cues[1].text, "Hello world.");
         assert_eq!(cues[1].translation, "你好世界。");
+    }
+
+    #[test]
+    fn parse_vtt_deduplicates_youtube_rolling_captions() {
+        let vtt = "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nHello everyone.\n\n00:00:02.000 --> 00:00:02.010\nHello everyone.\n\n00:00:02.010 --> 00:00:05.000\nHello everyone.\nToday is Wednesday, and today we are\n\n00:00:05.000 --> 00:00:05.010\nToday is Wednesday, and today we are\n";
+        let cues = parse_srt_or_vtt(vtt);
+        assert_eq!(cues.len(), 2);
+        assert_eq!(cues[0].text, "Hello everyone.");
+        assert_eq!(cues[0].translation, "");
+        assert_eq!(cues[1].text, "Today is Wednesday, and today we are");
+        assert_eq!(cues[1].translation, "");
     }
 }
