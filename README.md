@@ -1,5 +1,7 @@
 # Subra
 
+**Website:** https://video.aipicks.dev ([中文官网](https://video.aipicks.dev/zh/))
+
 Cross-platform native video library, `yt-dlp` downloader, local Whisper speech recognition, and AI bilingual subtitle translator — built with **Native Shell (`nsh`)** (Rust + TSX).
 
 ## Features
