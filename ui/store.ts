@@ -10,6 +10,7 @@ import {
   SubraTranslate,
 } from "subra/native";
 import { errorText, t } from "./i18n";
+import { setActiveTheme } from "./theme";
 import {
   summarizeVideoSubtitles,
   translateSubtitles,
@@ -149,6 +150,7 @@ function syncNativeLocale(appLanguage: string) {
 }
 
 syncNativeLocale(initialSettings.appLanguage);
+setActiveTheme(initialSettings.appTheme);
 
 export const activeRoute = signal<NavRoute>("all-videos");
 export const settings = signal<SubraSettings>({
@@ -380,6 +382,9 @@ export function updateSettings(patch: Partial<SubraSettings>) {
   settings.set(next);
   if (patch.appLanguage !== undefined) {
     syncNativeLocale(patch.appLanguage);
+  }
+  if (patch.appTheme !== undefined) {
+    setActiveTheme(patch.appTheme);
   }
   if (saveSettingsTimer) {
     clearTimeout(saveSettingsTimer);

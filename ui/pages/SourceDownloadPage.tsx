@@ -116,7 +116,7 @@ export function SourceDownloadPage(props: { source: "youtube" | "x" }) {
               width: 34,
               height: 34,
               borderRadius: 9,
-              backgroundColor: isYouTube ? "#3F1D1D" : "#2B2D2A",
+              backgroundColor: isYouTube ? "rgba(239, 68, 68, 0.16)" : palette.surfaceInset,
               alignItems: "center",
               justifyContent: "center",
             }}
@@ -124,7 +124,7 @@ export function SourceDownloadPage(props: { source: "youtube" | "x" }) {
             <Icon
               name={isYouTube ? "youtube" : "x-social"}
               size={17}
-              color={isYouTube ? "#F87171" : palette.textPrimary}
+              color={isYouTube ? palette.redDanger : palette.textPrimary}
             />
           </View>
           <View style={{ gap: 2 }}>
@@ -198,7 +198,7 @@ export function SourceDownloadPage(props: { source: "youtube" | "x" }) {
               <Text
                 style={{
                   color:
-                    downloadingUrl() !== null ? palette.textMuted : "#1B160C",
+                    downloadingUrl() !== null ? palette.textMuted : palette.accentFg,
                   fontSize: 12.5,
                   fontWeight: "700",
                 }}
@@ -214,7 +214,7 @@ export function SourceDownloadPage(props: { source: "youtube" | "x" }) {
             <View
               testID="download-progress-bar"
               style={{
-                backgroundColor: "#1D1B17",
+                backgroundColor: palette.surfaceInset,
                 borderColor: palette.cardBorder,
                 borderWidth: 1,
                 borderRadius: 8,
@@ -257,7 +257,7 @@ export function SourceDownloadPage(props: { source: "youtube" | "x" }) {
                 trackStyle={{
                   height: 6,
                   borderRadius: 3,
-                  backgroundColor: "#2F312D",
+                  backgroundColor: palette.divider,
                   overflow: "hidden",
                 }}
                 indicatorClass="transition-all duration-200"
@@ -273,12 +273,12 @@ export function SourceDownloadPage(props: { source: "youtube" | "x" }) {
           {errorMsg() ? (
             <View
               style={{
-                backgroundColor: "#3A2222",
+                backgroundColor: "rgba(239, 68, 68, 0.12)",
                 borderRadius: 7,
                 padding: 10,
               }}
             >
-              <Text style={{ color: "#FCA5A5", fontSize: 12 }}>
+              <Text style={{ color: palette.redDanger, fontSize: 12 }}>
                 {errorMsg()}
               </Text>
             </View>
@@ -290,7 +290,7 @@ export function SourceDownloadPage(props: { source: "youtube" | "x" }) {
                 flexDirection: "row",
                 alignItems: "center",
                 justifyContent: "space-between",
-                backgroundColor: "#1E3324",
+                backgroundColor: palette.greenIconBg,
                 borderRadius: 8,
                 paddingLeft: 12,
                 paddingRight: 12,
@@ -298,7 +298,7 @@ export function SourceDownloadPage(props: { source: "youtube" | "x" }) {
                 paddingBottom: 8,
               }}
             >
-              <Text style={{ color: "#86EFAC", fontSize: 12.5 }}>
+              <Text style={{ color: palette.greenIconFg, fontSize: 12.5 }}>
                 {t("download.completeMsg")}
               </Text>
               <SubraButton
@@ -319,7 +319,7 @@ export function SourceDownloadPage(props: { source: "youtube" | "x" }) {
                 gap: 14,
                 padding: 12,
                 borderRadius: 9,
-                backgroundColor: "#1B1D1A",
+                backgroundColor: palette.cardBg,
                 borderColor: palette.cardBorder,
                 borderWidth: 1,
                 alignItems: "center",

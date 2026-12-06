@@ -102,7 +102,7 @@ export function SpeechSettings() {
                         height: 18,
                         borderRadius: 9,
                         borderWidth: selected ? 0 : 1.5,
-                        borderColor: "#6B6F68",
+                        borderColor: palette.textMuted,
                         backgroundColor: selected
                           ? palette.amber
                           : "transparent",
@@ -111,7 +111,7 @@ export function SpeechSettings() {
                       }}
                     >
                       {selected ? (
-                        <Icon name="check" size={11} color="#1B160C" />
+                        <Icon name="check" size={11} color={palette.accentFg} />
                       ) : null}
                     </View>
 
@@ -212,8 +212,8 @@ export function SpeechSettings() {
                             startingClass="opacity-0"
                             endingClass="opacity-0"
                             style={{
-                              backgroundColor: "#1E201D",
-                              borderColor: "#3A3D37",
+                              backgroundColor: palette.popupBg,
+                              borderColor: palette.popupBorder,
                               borderWidth: 1,
                               borderRadius: 6,
                               paddingLeft: 8,
@@ -222,7 +222,7 @@ export function SpeechSettings() {
                               paddingBottom: 4,
                             }}
                           >
-                            <Text style={{ color: "#FCA5A5", fontSize: 11.5 }}>
+                            <Text style={{ color: palette.redDanger, fontSize: 11.5 }}>
                               {t("speech.removeTooltip")}
                             </Text>
                           </Tooltip>

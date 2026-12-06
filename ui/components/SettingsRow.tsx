@@ -1,7 +1,7 @@
 import { Text, View } from "nsh";
 import { Button, Select, type SelectItem, Switch } from "nsh/base";
 import type { JSX } from "nsh/jsx-runtime";
-import { palette } from "../theme";
+import { glassSurfaceStyle, isLiquidGlass, palette } from "../theme";
 import { Icon, type IconName } from "./Icon";
 
 export function SectionTitle(props: { title: string; marginTop?: number }) {
@@ -24,10 +24,11 @@ export function SettingsCard(props: { children?: JSX.Element; style?: object }) 
   return (
     <View
       style={{
+        ...glassSurfaceStyle("card"),
         backgroundColor: palette.cardBg,
         borderColor: palette.cardBorder,
         borderWidth: 1,
-        borderRadius: 11,
+        borderRadius: isLiquidGlass() ? 16 : 11,
         overflow: "hidden",
         ...(props.style ?? {}),
       }}
@@ -154,6 +155,7 @@ export function SubraButton(props: {
       disabled={props.disabled}
       onPress={props.onPress}
       style={{
+        ...glassSurfaceStyle("button"),
         flexDirection: "row",
         gap: 6,
         backgroundColor: props.disabled
@@ -207,10 +209,11 @@ export function SubraSelect(props: {
         if (value !== null) props.onChange(value);
       }}
       popupStyle={{
-        backgroundColor: "#2B2E2A",
-        borderColor: "#3D413C",
+        ...glassSurfaceStyle("popup"),
+        backgroundColor: palette.popupBg,
+        borderColor: palette.popupBorder,
         borderWidth: 1,
-        borderRadius: 9,
+        borderRadius: 10,
         padding: 4,
         minWidth: props.minWidth ?? 160,
       }}
@@ -270,7 +273,7 @@ export function DotMeter(props: { label: string; filled: number; total?: number 
               width: 5,
               height: 5,
               borderRadius: 2.5,
-              backgroundColor: on ? "#9FA39C" : "#444742",
+              backgroundColor: on ? palette.dotFilled : palette.dotEmpty,
             }}
           />
         ))}

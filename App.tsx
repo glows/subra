@@ -33,7 +33,7 @@ import {
   type ToastTone,
   videos,
 } from "./ui/store";
-import { palette } from "./ui/theme";
+import { glassSurfaceStyle, isLiquidGlass, palette, rootCanvasStyle } from "./ui/theme";
 import { t } from "./ui/i18n";
 
 function MissingComponentsBanner() {
@@ -80,7 +80,7 @@ function MissingComponentsBanner() {
                 cursor: "pointer",
               }}
             >
-              <Text style={{ color: "#1B160C", fontSize: 12, fontWeight: "700" }}>
+              <Text style={{ color: palette.accentFg, fontSize: 12, fontWeight: "700" }}>
                 {setupBatchProgress()
                   ? `${setupBatchProgress()!.current}/${setupBatchProgress()!.total} · ${setupBatchProgress()!.name}`
                   : installingComponentId() || downloadingModelId()
@@ -127,6 +127,18 @@ function ActivePlayerSlot() {
 }
 
 function toastAccent(tone: ToastTone): { dot: string; border: string; bg: string } {
+  if (isLiquidGlass()) {
+    switch (tone) {
+      case "success":
+        return { dot: "#16A34A", border: "rgba(22, 163, 74, 0.25)", bg: "rgba(255, 255, 255, 0.92)" };
+      case "warning":
+        return { dot: "#D97706", border: "rgba(217, 119, 6, 0.25)", bg: "rgba(255, 255, 255, 0.92)" };
+      case "error":
+        return { dot: "#DC2626", border: "rgba(220, 38, 38, 0.25)", bg: "rgba(255, 255, 255, 0.92)" };
+      default:
+        return { dot: "#0284C7", border: "rgba(15, 23, 42, 0.12)", bg: "rgba(255, 255, 255, 0.92)" };
+    }
+  }
   switch (tone) {
     case "success":
       return { dot: "#4ADE80", border: "#2F4A36", bg: "#1E2620" };
@@ -169,6 +181,7 @@ function ToastOverlay() {
               endingClass="opacity-0 translate-x-6"
               swipingClass="transition-none"
               style={{
+                ...glassSurfaceStyle("popup"),
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 10,
@@ -219,6 +232,9 @@ function App() {
     <Window
       id="main"
       title="Subra"
+      titleBar={{ style: "hidden", height: 38 }}
+      transparent={isLiquidGlass()}
+      backdrop={isLiquidGlass() ? "sidebar" : "none"}
       defaultSize={{ width: 1180, height: 760 }}
       minSize={{ width: 920, height: 600 }}
       defaultPosition="center"
@@ -235,7 +251,8 @@ function App() {
         style={{
           flex: 1,
           flexDirection: "row",
-          backgroundColor: palette.mainBg,
+          position: "relative",
+          ...rootCanvasStyle(),
         }}
       >
         <Sidebar />

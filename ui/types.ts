@@ -79,10 +79,13 @@ export interface AiProviderConfig {
   customHeaders: CustomHeader[];
 }
 
+export type AppTheme = "cinema" | "liquid-glass";
+
 export interface SubraSettings {
   libraryPath: string;
   videoCount: number;
   appLanguage: string;
+  appTheme: AppTheme;
   autoCheckUpdates: boolean;
   appVersion: string;
   fullscreenOnOpen: boolean;
@@ -240,8 +243,9 @@ export const DEFAULT_SETTINGS: SubraSettings = {
   libraryPath: "~/Movies/Subra Library.subra",
   videoCount: 0,
   appLanguage: "system",
+  appTheme: "cinema",
   autoCheckUpdates: true,
-  appVersion: "1.1.0",
+  appVersion: "1.2.0",
   fullscreenOnOpen: false,
   subtitleFontSize: 15,
   networkProxy: "",

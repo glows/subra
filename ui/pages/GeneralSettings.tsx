@@ -40,6 +40,13 @@ function languageItems() {
   ];
 }
 
+function themeItems() {
+  return [
+    { value: "cinema", title: t("general.theme.cinema") },
+    { value: "liquid-glass", title: t("general.theme.liquidGlass") },
+  ];
+}
+
 function ComponentBadge(props: { id: string; installed: boolean }) {
   const iconName: IconName = !props.installed
     ? "alert-circle"
@@ -168,6 +175,27 @@ export function GeneralSettings() {
           />
         </SettingsCard>
 
+        {/* Appearance */}
+        <SectionTitle title={t("general.section.appearance")} />
+        <SettingsCard>
+          <SettingsRow
+            label={t("general.appTheme")}
+            description={t("general.themeDesc")}
+            right={
+              <SubraSelect
+                value={settings().appTheme}
+                items={themeItems()}
+                accessibilityLabel={t("general.appTheme")}
+                onChange={(value) =>
+                  updateSettings({
+                    appTheme: value === "liquid-glass" ? "liquid-glass" : "cinema",
+                  })
+                }
+              />
+            }
+          />
+        </SettingsCard>
+
         {/* Update */}
         <SectionTitle title={t("general.section.update")} />
         <SettingsCard>
@@ -290,7 +318,7 @@ export function GeneralSettings() {
                           color:
                             installationBusy()
                               ? palette.textMuted
-                              : "#1B160C",
+                              : palette.accentFg,
                           fontSize: 12.5,
                           fontWeight: "700",
                         }}

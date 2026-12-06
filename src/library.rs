@@ -232,18 +232,41 @@ pub(crate) fn hydrate_urls(folder: &Path, item: &mut VideoItem) {
     }
 }
 
+fn infer_source_from_url(url: &str) -> String {
+    let lower = url.to_ascii_lowercase();
+    if lower.contains("youtube.com") || lower.contains("youtu.be") {
+        "youtube".to_owned()
+    } else if lower.contains("x.com") || lower.contains("twitter.com") {
+        "x".to_owned()
+    } else {
+        "local".to_owned()
+    }
+}
+
 fn discover_item_in_folder(folder: &Path) -> Option<VideoItem> {
     let item_json = folder.join("item.json");
-    if item_json.exists() {
-        if let Ok(raw) = fs::read_to_string(&item_json) {
-            if let Ok(mut item) = serde_json::from_str::<VideoItem>(&raw) {
+    let parsed_json: Option<serde_json::Value> = item_json
+        .exists()
+        .then(|| fs::read_to_string(&item_json).ok())
+        .flatten()
+        .and_then(|raw| {
+            // Try native Subra VideoItem first
+            if let Ok(item) = serde_json::from_str::<VideoItem>(&raw) {
+                return Some(serde_json::json!({ "__subra_native": item }));
+            }
+            serde_json::from_str::<serde_json::Value>(&raw).ok()
+        });
+
+    if let Some(ref val) = parsed_json {
+        if let Some(native_val) = val.get("__subra_native") {
+            if let Ok(mut item) = serde_json::from_value::<VideoItem>(native_val.clone()) {
                 hydrate_urls(folder, &mut item);
                 return Some(item);
             }
         }
     }
 
-    // Fallback: auto-discover plain video file inside subfolder
+    // Fallback & external library (e.g. Vimpo item.json) discovery
     let entries = fs::read_dir(folder).ok()?;
     let mut video_file = None;
     let mut cover_file = None;
@@ -271,26 +294,89 @@ fn discover_item_in_folder(folder: &Path) -> Option<VideoItem> {
         }
     }
 
+    if let Some(ref val) = parsed_json {
+        if let Some(v) = val.get("video").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+            let candidate = folder.join(v);
+            if candidate.exists() {
+                file_size_bytes = fs::metadata(&candidate).map(|m| m.len()).unwrap_or(file_size_bytes);
+                video_file = Some(v.to_owned());
+            }
+        }
+        if let Some(c) = val.get("cover").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+            if folder.join(c).exists() {
+                cover_file = Some(c.to_owned());
+            }
+        }
+        if let Some(s) = val.get("subtitleFile").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+            if folder.join(s).exists() {
+                subtitle_file = Some(s.to_owned());
+            }
+        }
+    }
+
     let video_file = video_file?;
     let id = folder.file_name()?.to_string_lossy().into_owned();
-    let title = Path::new(&video_file)
+
+    let json_title = parsed_json
+        .as_ref()
+        .and_then(|v| v.get("title"))
+        .and_then(|t| t.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+
+    let file_stem = Path::new(&video_file)
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| id.clone());
+        .unwrap_or_default();
+
+    let title = json_title.unwrap_or_else(|| {
+        if file_stem.is_empty() || file_stem.eq_ignore_ascii_case("video") {
+            id.clone()
+        } else {
+            file_stem
+        }
+    });
+
+    let source = parsed_json
+        .as_ref()
+        .and_then(|v| v.get("sourceURL").or_else(|| v.get("sourceUrl")))
+        .and_then(|s| s.as_str())
+        .map(infer_source_from_url)
+        .unwrap_or_else(|| "local".to_owned());
+
+    let duration_secs = parsed_json
+        .as_ref()
+        .and_then(|v| v.get("duration").or_else(|| v.get("durationSecs")))
+        .and_then(|d| d.as_f64())
+        .unwrap_or(0.0);
+
+    let last_position_secs = parsed_json
+        .as_ref()
+        .and_then(|v| v.get("playbackPosition").or_else(|| v.get("lastPositionSecs")))
+        .and_then(|d| d.as_f64())
+        .unwrap_or(0.0);
+
+    let created_at_ms = fs::metadata(folder.join(&video_file))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or_else(now_ms);
 
     let mut item = VideoItem {
         id,
         title,
-        source: "local".to_owned(),
+        source,
         video_file,
         cover_file,
         subtitle_file,
-        duration_secs: 0.0,
+        duration_secs,
         width: 0,
         height: 0,
         file_size_bytes,
-        created_at_ms: now_ms(),
-        last_position_secs: 0.0,
+        created_at_ms,
+        last_position_secs,
         video_url: String::new(),
         cover_url: String::new(),
     };

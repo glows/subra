@@ -160,7 +160,7 @@ export function AiProvidersSettings() {
                         paddingBottom: 6,
                         borderRadius: 8,
                         backgroundColor: isSelected
-                          ? "#262825"
+                          ? palette.sidebarActiveBg
                           : "transparent",
                       }}
                     >
@@ -181,7 +181,7 @@ export function AiProvidersSettings() {
                           style={{
                             color: isSelected
                               ? palette.textPrimary
-                              : "#D4D7D2",
+                              : palette.navText,
                             fontSize: 12.5,
                             fontWeight: isSelected ? "600" : "400",
                           }}

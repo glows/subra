@@ -113,7 +113,7 @@ export function LocalImportPage() {
               }}
             >
               <Text
-                style={{ color: "#1B160C", fontSize: 13, fontWeight: "700" }}
+                style={{ color: palette.accentFg, fontSize: 13, fontWeight: "700" }}
               >
                 {importingVideos()
                   ? t("videos.importing")

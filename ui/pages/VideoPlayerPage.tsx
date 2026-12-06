@@ -46,7 +46,7 @@ import {
   updateSettingsDebounced,
 } from "../store";
 import { t } from "../i18n";
-import { palette } from "../theme";
+import { glassSurfaceStyle, isLiquidGlass, palette } from "../theme";
 import type { SubtitleCue, VideoItem } from "../types";
 
 /** Binary search for the active subtitle cue at time `t` (assumes cues sorted by startSecs). */
@@ -388,11 +388,12 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
   });
 
   return (
-    <View style={{ flex: 1, backgroundColor: "#141513" }}>
+    <View style={{ flex: 1, backgroundColor: palette.playerBg }}>
       {/* Top Header Bar (hidden in fullscreen playback) */}
       {playerFullscreen() ? null : (
       <View
         style={{
+          ...glassSurfaceStyle("bar"),
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
@@ -424,8 +425,8 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                   startingClass="opacity-0"
                   endingClass="opacity-0"
                   style={{
-                    backgroundColor: "#1E201D",
-                    borderColor: "#3A3D37",
+                    backgroundColor: palette.popupBg,
+                    borderColor: palette.popupBorder,
                     borderWidth: 1,
                     borderRadius: 6,
                     paddingLeft: 8,
@@ -595,8 +596,15 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
               >
                 <View
                   style={{
-                    backgroundColor: "rgba(12, 13, 12, 0.82)",
-                    borderRadius: 8,
+                    ...glassSurfaceStyle("popup"),
+                    backgroundColor: isLiquidGlass()
+                      ? "rgba(15, 23, 42, 0.72)"
+                      : "rgba(12, 13, 12, 0.82)",
+                    borderColor: isLiquidGlass()
+                      ? "rgba(255, 255, 255, 0.22)"
+                      : "transparent",
+                    borderWidth: isLiquidGlass() ? 1 : 0,
+                    borderRadius: 10,
                     paddingLeft: 16,
                     paddingRight: 16,
                     paddingTop: 8,
@@ -689,8 +697,11 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
               paddingTop: 9,
               paddingBottom: 9,
               backgroundColor: playerFullscreen()
-                ? "rgba(22, 23, 21, 0.88)"
-                : "#161715",
+                ? isLiquidGlass()
+                  ? "rgba(248, 251, 255, 0.84)"
+                  : "rgba(22, 23, 21, 0.88)"
+                : palette.playerBarBg,
+              ...glassSurfaceStyle("bar"),
               borderTopColor: palette.sidebarBorder,
               borderTopWidth: 1,
               gap: 12,
@@ -848,6 +859,7 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
             }
           }}
           style={{
+            ...glassSurfaceStyle("sidebar"),
             backgroundColor: palette.sidebarBg,
             overflow: "hidden",
             pointerEvents: showInspector() ? "auto" : "none",
@@ -1013,7 +1025,7 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                               ? "#FCA5A5"
                               : activeSubtitles().length === 0
                                 ? palette.textMuted
-                                : "#1B160C",
+                                : palette.accentFg,
                           fontSize: 12,
                           fontWeight: "700",
                         }}
@@ -1033,11 +1045,12 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                     popupStartingClass="opacity-0 scale-95"
                     popupEndingClass="opacity-0 scale-95"
                     popupStyle={{
+                      ...glassSurfaceStyle("popup"),
                       minWidth: 220,
-                      backgroundColor: "#222420",
-                      borderColor: "#3A3D37",
+                      backgroundColor: palette.popupBg,
+                      borderColor: palette.popupBorder,
                       borderWidth: 1,
-                      borderRadius: 9,
+                      borderRadius: 10,
                       padding: 5,
                       gap: 2,
                     }}
@@ -1200,8 +1213,8 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                           startingClass="opacity-0"
                           endingClass="opacity-0"
                           style={{
-                            backgroundColor: "#1E201D",
-                            borderColor: "#3A3D37",
+                            backgroundColor: palette.popupBg,
+                            borderColor: palette.popupBorder,
                             borderWidth: 1,
                             borderRadius: 6,
                             paddingLeft: 8,
@@ -1287,7 +1300,7 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                     testID="transcribe-progress-panel"
                     style={{
                       padding: 14,
-                      backgroundColor: "#1D1B17",
+                      backgroundColor: palette.surfaceInset,
                       borderBottomColor: palette.sidebarBorder,
                       borderBottomWidth: 1,
                       gap: 8,
@@ -1326,7 +1339,7 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                       trackStyle={{
                         height: 6,
                         borderRadius: 3,
-                        backgroundColor: "#2F312D",
+                        backgroundColor: palette.surfaceInset,
                         overflow: "hidden",
                       }}
                       indicatorClass="transition-all duration-200"
@@ -1420,7 +1433,7 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                               cursor: "pointer",
                               backgroundColor: isCurrent
                                 ? palette.sidebarActiveBg
-                                : "#1C1C1A",
+                                : palette.cueCardBg,
                               borderColor: isCurrent
                                 ? palette.sidebarActiveBorder
                                 : "transparent",
@@ -1511,7 +1524,7 @@ export function VideoPlayerPage(props: { video: VideoItem }) {
                           summarizingVideoId() !== null ||
                           activeSubtitles().length === 0
                             ? palette.textMuted
-                            : "#1B160C",
+                            : palette.accentFg,
                         fontSize: 12,
                         fontWeight: "700",
                       }}

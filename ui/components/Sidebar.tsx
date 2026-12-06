@@ -7,15 +7,17 @@ import {
   activeRoute,
   closeVideo,
   SIDEBAR_WIDTH,
+  settings,
   showToast,
   sidebarMounted,
   sidebarProgress,
   sidebarRenderedWidth,
   switchLibraryFolder,
   toggleSidebar,
+  updateSettings,
   videos,
 } from "../store";
-import { palette } from "../theme";
+import { glassSurfaceStyle, isLiquidGlass, palette } from "../theme";
 import type { NavRoute } from "../types";
 import { Icon, type IconName } from "./Icon";
 
@@ -66,7 +68,7 @@ function NavItem(props: NavItemProps) {
         </View>
         <Text
           style={{
-            color: isActive() ? palette.textPrimary : "#CFCFCA",
+            color: isActive() ? palette.textPrimary : palette.navText,
             fontSize: 13,
             fontWeight: isActive() ? "600" : "400",
           }}
@@ -112,6 +114,7 @@ export function Sidebar() {
   return (
     <View
       style={{
+        ...glassSurfaceStyle("sidebar"),
         width: sidebarRenderedWidth(),
         flexShrink: 0,
         overflow: "hidden",
@@ -148,7 +151,55 @@ export function Sidebar() {
             justifyContent: "flex-end",
           }}
         >
-          <View desktop={{ windowDrag: false }}>
+          <View
+            desktop={{ windowDrag: false }}
+            style={{ flexDirection: "row", alignItems: "center", gap: 2 }}
+          >
+            <Button
+              testID="sidebar-theme-toggle-btn"
+              tooltip={
+                <Tooltip
+                  placement="bottom"
+                  class="transition-opacity duration-150"
+                  startingClass="opacity-0"
+                  endingClass="opacity-0"
+                  style={{
+                    backgroundColor: palette.popupBg,
+                    borderColor: palette.popupBorder,
+                    borderWidth: 1,
+                    borderRadius: 6,
+                    paddingLeft: 8,
+                    paddingRight: 8,
+                    paddingTop: 4,
+                    paddingBottom: 4,
+                  }}
+                >
+                  <Text style={{ color: palette.textSecondary, fontSize: 11.5 }}>
+                    {isLiquidGlass()
+                      ? t("general.theme.cinema")
+                      : t("general.theme.liquidGlass")}
+                  </Text>
+                </Tooltip>
+              }
+              onPress={() => {
+                const next =
+                  settings().appTheme === "liquid-glass"
+                    ? "cinema"
+                    : "liquid-glass";
+                updateSettings({ appTheme: next });
+              }}
+              style={{
+                padding: 5,
+                borderRadius: 6,
+                backgroundColor: "transparent",
+              }}
+            >
+              <Icon
+                name="sparkles"
+                size={14}
+                color={isLiquidGlass() ? palette.amber : palette.textMuted}
+              />
+            </Button>
             <Button
               testID="sidebar-collapse-btn"
               tooltip={
@@ -158,8 +209,8 @@ export function Sidebar() {
                   startingClass="opacity-0"
                   endingClass="opacity-0"
                   style={{
-                    backgroundColor: "#1E201D",
-                    borderColor: "#3A3D37",
+                    backgroundColor: palette.popupBg,
+                    borderColor: palette.popupBorder,
                     borderWidth: 1,
                     borderRadius: 6,
                     paddingLeft: 8,
@@ -287,7 +338,7 @@ export function Sidebar() {
           borderRadius: 10,
           borderColor: palette.sidebarBorder,
           borderWidth: 1,
-          backgroundColor: "#1A1917",
+          backgroundColor: palette.feedbackBg,
           cursor: "pointer",
         }}
       >

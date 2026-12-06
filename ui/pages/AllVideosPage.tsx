@@ -26,7 +26,7 @@ import {
   videos,
 } from "../store";
 import { t } from "../i18n";
-import { palette } from "../theme";
+import { glassSurfaceStyle, isLiquidGlass, palette } from "../theme";
 import type { VideoItem } from "../types";
 
 type SourceFilter = "all" | "local" | "youtube" | "x";
@@ -51,7 +51,11 @@ function sourceLabel(source: string): string {
   return t("common.local");
 }
 
-function VideoCard(props: { item: VideoItem }) {
+function VideoCard(props: {
+  item: VideoItem;
+  cardWidth: () => number;
+  thumbHeight: () => number;
+}) {
   const item = props.item;
   const progressRatio =
     item.durationSecs > 0
@@ -64,11 +68,12 @@ function VideoCard(props: { item: VideoItem }) {
       onPress={() => openVideo(item.id)}
       class="transition-colors duration-150"
       style={{
-        width: 268,
+        ...glassSurfaceStyle("card"),
+        width: props.cardWidth(),
         backgroundColor: palette.cardBg,
         borderColor: palette.cardBorder,
         borderWidth: 1,
-        borderRadius: 11,
+        borderRadius: isLiquidGlass() ? 16 : 11,
         overflow: "hidden",
         cursor: "pointer",
       }}
@@ -77,7 +82,7 @@ function VideoCard(props: { item: VideoItem }) {
       <View
         style={{
           width: "100%",
-          height: 150,
+          height: props.thumbHeight(),
           backgroundColor: "#141513",
           position: "relative",
           alignItems: "center",
@@ -122,7 +127,7 @@ function VideoCard(props: { item: VideoItem }) {
             paddingBottom: 2,
           }}
         >
-          <Text style={{ color: palette.textSecondary, fontSize: 10.5, fontWeight: "600" }}>
+          <Text style={{ color: "#F2F2F7", fontSize: 10.5, fontWeight: "600" }}>
             {sourceLabel(item.source)}
           </Text>
         </View>
@@ -134,7 +139,7 @@ function VideoCard(props: { item: VideoItem }) {
               position: "absolute",
               top: 8,
               right: 8,
-              backgroundColor: palette.amberSoftBg,
+              backgroundColor: "rgba(212, 134, 27, 0.90)",
               borderRadius: 5,
               paddingLeft: 6,
               paddingRight: 6,
@@ -142,7 +147,7 @@ function VideoCard(props: { item: VideoItem }) {
               paddingBottom: 2,
             }}
           >
-            <Text style={{ color: palette.amber, fontSize: 10, fontWeight: "700" }}>
+            <Text style={{ color: "#FFFFFF", fontSize: 10, fontWeight: "700" }}>
               CC
             </Text>
           </View>
@@ -163,7 +168,7 @@ function VideoCard(props: { item: VideoItem }) {
               paddingBottom: 2,
             }}
           >
-            <Text style={{ color: palette.textPrimary, fontSize: 11, fontWeight: "600" }}>
+            <Text style={{ color: "#FFFFFF", fontSize: 11, fontWeight: "600" }}>
               {formatDuration(item.durationSecs)}
             </Text>
           </View>
@@ -201,6 +206,7 @@ function VideoCard(props: { item: VideoItem }) {
             fontSize: 13.5,
             fontWeight: "600",
             lineHeight: 18,
+            minHeight: 36,
           }}
         >
           {item.title}
@@ -226,11 +232,12 @@ function VideoCard(props: { item: VideoItem }) {
       popupStartingClass="opacity-0 scale-95"
       popupEndingClass="opacity-0 scale-95"
       popupStyle={{
+        ...glassSurfaceStyle("popup"),
         minWidth: 185,
-        backgroundColor: "#222420",
-        borderColor: "#3A3D37",
+        backgroundColor: palette.popupBg,
+        borderColor: palette.popupBorder,
         borderWidth: 1,
-        borderRadius: 9,
+        borderRadius: 10,
         padding: 4,
         gap: 2,
       }}
@@ -314,6 +321,28 @@ function VideoCard(props: { item: VideoItem }) {
 export function AllVideosPage() {
   const query = signal("");
   const sourceFilter = signal<SourceFilter>("all");
+  const gridWidth = signal(0);
+
+  const GRID_GAP = 16;
+  const MIN_CARD_WIDTH = 236;
+
+  const gridMetrics = () => {
+    const w = gridWidth();
+    if (w <= 0) return { cardWidth: 268, thumbHeight: 151 };
+    const cols = Math.max(
+      1,
+      Math.floor((w + GRID_GAP) / (MIN_CARD_WIDTH + GRID_GAP)),
+    );
+    const cardWidth = Math.max(
+      180,
+      Math.floor((w - GRID_GAP * (cols - 1) - 1) / cols),
+    );
+    const thumbHeight = Math.round((cardWidth * 9) / 16);
+    return { cardWidth, thumbHeight };
+  };
+
+  const cardWidth = () => gridMetrics().cardWidth;
+  const thumbHeight = () => gridMetrics().thumbHeight;
 
   const filteredVideos = () => {
     const q = query().trim().toLowerCase();
@@ -326,7 +355,15 @@ export function AllVideosPage() {
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: palette.mainBg }}>
+    <View
+      onLayout={({ bounds }) => {
+        const inner = Math.max(0, bounds.size.width - 56);
+        if (inner > 0 && Math.abs(inner - gridWidth()) >= 1) {
+          gridWidth.set(inner);
+        }
+      }}
+      style={{ flex: 1, backgroundColor: palette.mainBg }}
+    >
       {/* Top Toolbar */}
       <View
         style={{
@@ -353,8 +390,8 @@ export function AllVideosPage() {
                   startingClass="opacity-0"
                   endingClass="opacity-0"
                   style={{
-                    backgroundColor: "#1E201D",
-                    borderColor: "#3A3D37",
+                    backgroundColor: palette.popupBg,
+                    borderColor: palette.popupBorder,
                     borderWidth: 1,
                     borderRadius: 6,
                     paddingLeft: 8,
@@ -394,11 +431,12 @@ export function AllVideosPage() {
           </Text>
           <View
             style={{
+              ...glassSurfaceStyle("button"),
               flexDirection: "row",
               alignItems: "center",
               gap: 4,
-              backgroundColor: "#161715",
-              borderRadius: 8,
+              backgroundColor: palette.surfaceInset,
+              borderRadius: isLiquidGlass() ? 999 : 8,
               padding: 3,
             }}
           >
@@ -467,8 +505,8 @@ export function AllVideosPage() {
                 startingClass="opacity-0"
                 endingClass="opacity-0"
                 style={{
-                  backgroundColor: "#1E201D",
-                  borderColor: "#3A3D37",
+                  backgroundColor: palette.popupBg,
+                  borderColor: palette.popupBorder,
                   borderWidth: 1,
                   borderRadius: 6,
                   paddingLeft: 8,
@@ -494,7 +532,7 @@ export function AllVideosPage() {
               paddingBottom: 6,
             }}
           >
-            <Text style={{ color: "#1B160C", fontSize: 12.5, fontWeight: "700" }}>
+            <Text style={{ color: palette.accentFg, fontSize: 12.5, fontWeight: "700" }}>
               {importingVideos() ? t("videos.importing") : t("videos.importBtn")}
             </Text>
           </Button>
@@ -579,7 +617,7 @@ export function AllVideosPage() {
                   }}
                 >
                   <Text
-                    style={{ color: "#1B160C", fontSize: 12.5, fontWeight: "700" }}
+                    style={{ color: palette.accentFg, fontSize: 12.5, fontWeight: "700" }}
                   >
                     {importingVideos()
                       ? t("videos.importing")
@@ -598,13 +636,18 @@ export function AllVideosPage() {
         ) : (
           <View
             style={{
+              width: "100%",
               flexDirection: "row",
               flexWrap: "wrap",
-              gap: 18,
+              gap: GRID_GAP,
             }}
           >
             {filteredVideos().map((item) => (
-              <VideoCard item={item} />
+              <VideoCard
+                item={item}
+                cardWidth={cardWidth}
+                thumbHeight={thumbHeight}
+              />
             ))}
           </View>
         )}
