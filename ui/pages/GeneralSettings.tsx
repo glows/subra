@@ -12,9 +12,17 @@ import {
   SubraSwitch,
 } from "../components/SettingsRow";
 import {
+  applyDownloadedHotUpdate,
+  availableHotUpdate,
+  checkForAllUpdates,
+  checkingUpdates,
   components,
   componentInstallErrors,
+  currentDisplayVersion,
+  downloadingHotUpdate,
   downloadingModelId,
+  hotUpdateProgress,
+  hotUpdateReady,
   modelDownloadBytes,
   setupBatchRunning,
   installComponent,
@@ -22,7 +30,6 @@ import {
   redetectComponents,
   revealLibraryFolder,
   settings,
-  showToast,
   switchLibraryFolder,
   updateSettings,
   updateSettingsDebounced,
@@ -213,18 +220,51 @@ export function GeneralSettings() {
           />
           <CardDivider />
           <SettingsRow
-            label={t("general.currentVersion", { version: settings().appVersion })}
+            label={t("general.currentVersion", { version: currentDisplayVersion() })}
             right={
-              <SubraButton
-                testID="check-updates-btn"
-                label={t("general.checkUpdates")}
-                onPress={() =>
-                  showToast(
-                    t("toast.upToDate", { version: settings().appVersion }),
-                    "success",
-                  )
-                }
-              />
+              hotUpdateReady() && availableHotUpdate() ? (
+                <Button
+                  testID="restart-hot-update-btn"
+                  onPress={() => {
+                    void applyDownloadedHotUpdate();
+                  }}
+                  style={{
+                    backgroundColor: palette.amber,
+                    borderRadius: 7,
+                    paddingLeft: 12,
+                    paddingRight: 12,
+                    paddingTop: 6,
+                    paddingBottom: 6,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: palette.accentFg,
+                      fontSize: 12.5,
+                      fontWeight: "700",
+                    }}
+                  >
+                    {t("general.restartToApply", {
+                      version: `v${availableHotUpdate()!.version}`,
+                    })}
+                  </Text>
+                </Button>
+              ) : (
+                <SubraButton
+                  testID="check-updates-btn"
+                  disabled={checkingUpdates() || downloadingHotUpdate()}
+                  label={
+                    downloadingHotUpdate()
+                      ? `${hotUpdateProgress()}%`
+                      : checkingUpdates()
+                        ? t("general.checkingUpdates")
+                        : t("general.checkUpdates")
+                  }
+                  onPress={() => {
+                    void checkForAllUpdates(false);
+                  }}
+                />
+              )
             }
           />
         </SettingsCard>

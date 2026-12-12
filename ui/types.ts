@@ -245,7 +245,7 @@ export const DEFAULT_SETTINGS: SubraSettings = {
   appLanguage: "system",
   appTheme: "cinema",
   autoCheckUpdates: true,
-  appVersion: "1.2.0",
+  appVersion: "1.3.0",
   fullscreenOnOpen: false,
   subtitleFontSize: 15,
   networkProxy: "",

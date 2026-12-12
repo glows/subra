@@ -1,0 +1,69 @@
+name: Hot Update (OTA)
+
+on:
+  push:
+    tags:
+      - "hot-*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag name (e.g. hot-b4 or v1.3.1)"
+        required: true
+      notes:
+        description: "Short release notes"
+        required: false
+        default: "Hot update (UI & logic improvements)"
+
+permissions:
+  contents: write
+
+jobs:
+  publish-hot-update:
+    name: Build & Publish Signed .nshpkg
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install NSH CLI
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+
+      - name: Build signed .nshpkg and update manifest
+        env:
+          NSH_UPDATE_SECRET: ${{ secrets.NSH_UPDATE_SECRET }}
+          NSH_RELEASE_SECRET: ${{ secrets.NSH_RELEASE_SECRET }}
+          NSH_RELEASE_CERT: ${{ secrets.NSH_RELEASE_CERT }}
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag || github.ref_name }}"
+          BUILD="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("nsh.json","utf8")).build)')"
+          mkdir -p .keys dist/ota
+          printf '%s' "$NSH_UPDATE_SECRET" > .keys/update.secret
+          printf '%s' "$NSH_RELEASE_SECRET" > .keys/release.secret
+          printf '%s' "$NSH_RELEASE_CERT" > .keys/release.cert
+          chmod 600 .keys/*
+
+          PKG="dist/ota/subra-${BUILD}.nshpkg"
+          nsh publish --key .keys/release.secret --cert .keys/release.cert -o "$PKG"
+          nsh update-manifest \
+            --key .keys/update.secret \
+            --package "$PKG" \
+            --base-url "https://github.com/glows/subra/releases/download/${TAG}" \
+            -o dist/ota
+
+          rm -rf .keys
+          echo "RELEASE_TAG=${TAG}" >> "$GITHUB_ENV"
+
+      - name: Publish to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release view "${RELEASE_TAG}" >/dev/null 2>&1 || \
+            gh release create "${RELEASE_TAG}" --title "Subra ${RELEASE_TAG} (Hot Update)" --generate-notes
+          gh release upload "${RELEASE_TAG}" dist/ota/* --clobber

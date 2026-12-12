@@ -2,6 +2,14 @@ import { signal } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { setLocale } from "nsh/i18n";
 import {
+  checkForPackage,
+  downloadPackage,
+  promptForUpdate,
+  restartToPackage,
+  runningPackage,
+  type PackageUpdate,
+} from "nsh/updater";
+import {
   SubraConfig,
   SubraDownloader,
   SubraLibrary,
@@ -9,7 +17,7 @@ import {
   SubraSystem,
   SubraTranslate,
 } from "subra/native";
-import { errorText, t } from "./i18n";
+import { activeLocale, errorText, t } from "./i18n";
 import { setActiveTheme } from "./theme";
 import {
   summarizeVideoSubtitles,
@@ -208,6 +216,99 @@ export interface ToastItem {
 export const statusToast = signal<string>("");
 export const toasts = signal<ToastItem[]>([]);
 export const toastStackExpanded = signal<boolean>(false);
+
+// OTA Hot-Update & Native App Update state
+export const checkingUpdates = signal<boolean>(false);
+export const availableHotUpdate = signal<PackageUpdate | null>(null);
+export const downloadingHotUpdate = signal<boolean>(false);
+export const hotUpdateProgress = signal<number>(0);
+export const hotUpdateReady = signal<boolean>(false);
+
+export function currentDisplayVersion(): string {
+  try {
+    const pkg = runningPackage();
+    if (pkg) {
+      return `${pkg.version} (build ${pkg.build})`;
+    }
+  } catch {
+    // Ignore outside packaged runtimes
+  }
+  return settings().appVersion;
+}
+
+export async function applyDownloadedHotUpdate() {
+  try {
+    await restartToPackage();
+  } catch (err) {
+    showToast(t("toast.updateCheckFailed", { error: errorText(err) }), "error");
+  }
+}
+
+export async function checkForAllUpdates(quiet = false) {
+  if (checkingUpdates() || downloadingHotUpdate()) return;
+  checkingUpdates.set(true);
+  try {
+    const localeTag = activeLocale();
+    let pkg: PackageUpdate | null = null;
+    try {
+      pkg = await checkForPackage({ locale: localeTag });
+    } catch {
+      pkg = null;
+    }
+
+    if (pkg) {
+      availableHotUpdate.set(pkg);
+      downloadingHotUpdate.set(true);
+      hotUpdateProgress.set(0);
+      if (!quiet) {
+        showToast(
+          t("toast.hotUpdateDownloading", { version: `v${pkg.version}` }),
+          "info",
+        );
+      }
+      await downloadPackage((p) => {
+        if (p.total && p.total > 0) {
+          hotUpdateProgress.set(
+            Math.min(100, Math.round((p.received / p.total) * 100)),
+          );
+        }
+      });
+      downloadingHotUpdate.set(false);
+      hotUpdateReady.set(true);
+      showToast(
+        t("toast.hotUpdateReady", { version: `v${pkg.version}` }),
+        "success",
+      );
+      return;
+    }
+
+    // No hot-update package newer than current build; check native shell update
+    await promptForUpdate({ locale: localeTag, quiet });
+    if (!quiet) {
+      showToast(
+        t("toast.upToDate", { version: currentDisplayVersion() }),
+        "success",
+      );
+    }
+  } catch (err) {
+    downloadingHotUpdate.set(false);
+    if (!quiet) {
+      showToast(
+        t("toast.updateCheckFailed", { error: errorText(err) }),
+        "error",
+      );
+    }
+  } finally {
+    checkingUpdates.set(false);
+  }
+}
+
+// Quiet background OTA check shortly after startup when autoCheckUpdates is enabled
+if (initialSettings.autoCheckUpdates) {
+  setTimeout(() => {
+    void checkForAllUpdates(true);
+  }, 3500);
+}
 
 // Kick off non-blocking component detection after initial render
 void (async () => {
