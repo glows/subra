@@ -15,8 +15,9 @@ Subra 是一款桌面视频媒体库，支持本地语音转录、双语字幕�
 
 请附上系统版本、Subra 版本和复现步骤。提交截图或日志前请移除密钥、账号信息和私人文件路径。
 
-本仓库仅发布应用、更新文件和使用说明。GitHub 自动生成的源码压缩包只含公开文档。
+本仓库仅发布应用、更新文件和使用说明。GitHub 自动生成的源码压缩包只含公开文档和发布配置。
 
 ## English
 
-Subra is a desktop video library with transcription, bilingual subtitles and live interpretation. Download the Windows x64 installer or Apple Silicon app from [Latest release](https://github.com/glows/subra/releases/latest). Existing users can check for updates under **Settings → General**. This repository hosts downloads and documentation only.
+Subra is a desktop video library with transcription, bilingual subtitles and live interpretation. Download the Windows x64 installer or Apple Silicon app from [Latest release](https://github.com/glows/subra/releases/latest). Existing users can check for updates under **Settings → General**. This repository hosts downloads, documentation and release automation.
+

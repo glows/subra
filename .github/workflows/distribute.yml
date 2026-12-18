@@ -1,0 +1,56 @@
+name: Publish signed downloads
+on:
+  push:
+    branches: ['delivery-*']
+permissions:
+  contents: write
+concurrency: publish-downloads
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    if: github.repository == 'glows/subra'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify signatures and publish from the public main branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head=$(gh api repos/glows/subra/commits/main --jq .sha)
+          key="$RUNNER_TEMP/key.der"
+          printf '302a300506032b6570032100' | xxd -r -p > "$key"
+          echo 'MD4Ncybr+1N0mpLClPtRGS1hBXv3lWBgtP/TrDZZ1OM=' | base64 -d >> "$key"
+          for dir in ota stable; do
+            if [[ $dir == stable && ! -d stable ]]; then continue; fi
+            base64 -d "$dir/latest.json.sig" > "$RUNNER_TEMP/sig"
+            openssl pkeyutl -verify -pubin -inkey "$key" -keyform DER -rawin -in "$dir/latest.json" -sigfile "$RUNNER_TEMP/sig"
+            [[ $(jq -r .id "$dir/latest.json") == com.subra.app ]]
+            jq -r '.. | objects | select(.sha256 and .url) | [.sha256, (.url|split("/")|last)] | join("  ")' "$dir/latest.json" | (cd "$dir"; sha256sum --check)
+          done
+          version=$(jq -er .version ota/latest.json)
+          build=$(jq -er .package.build ota/latest.json)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $build =~ ^[1-9][0-9]*$ ]]
+          tag="v$version"
+          feed="ota-$tag"
+          if [[ -d stable ]]; then
+            [[ $(jq -er .version stable/latest.json) == "$version" ]]
+            (cd stable; sha256sum --check SHA256SUMS.txt)
+            before=$(gh release view --json tagName -q .tagName)
+            [[ $(printf '%s\n' "$before" "$tag" | sort -V | tail -1) == "$tag" ]]
+            if gh release view "$feed" >/dev/null 2>&1; then
+              gh release download "$feed" -p latest.json -O - | cmp - ota/latest.json
+            else
+              gh release create "$feed" --target "$head" --title "Subra $tag UI updates" --prerelease --latest=false ota/*
+            fi
+            jq -r .notes stable/latest.json > "$RUNNER_TEMP/notes"
+            gh release create "$tag" --target "$head" --title "Subra $tag" --latest --notes-file "$RUNNER_TEMP/notes" stable/*
+          else
+            previous=$(gh release download "$feed" -p latest.json -O - | jq -er .package.build)
+            (( build > previous ))
+            gh release upload "$feed" "ota/subra-$build.nshpkg"
+            if compgen -G 'ota/notes.*.md' >/dev/null; then gh release upload "$feed" ota/notes.*.md --clobber; fi
+            gh release upload "$feed" ota/latest.json.sig ota/latest.json --clobber
+          fi
+          gh api -X DELETE "repos/glows/subra/git/refs/heads/$GITHUB_REF_NAME"
