@@ -25,7 +25,8 @@ jobs:
           for dir in ota stable; do
             if [[ $dir == stable && ! -d stable ]]; then continue; fi
             base64 -d "$dir/latest.json.sig" > "$RUNNER_TEMP/sig"
-            openssl pkeyutl -verify -pubin -inkey "$key" -keyform DER -rawin -in "$dir/latest.json" -sigfile "$RUNNER_TEMP/sig"
+            { printf 'nsh-updater-manifest\0'; cat "$dir/latest.json"; } > "$RUNNER_TEMP/framed"
+            openssl pkeyutl -verify -pubin -inkey "$key" -keyform DER -rawin -in "$RUNNER_TEMP/framed" -sigfile "$RUNNER_TEMP/sig"
             [[ $(jq -r .id "$dir/latest.json") == com.subra.app ]]
             jq -r '.. | objects | select(.sha256 and .url) | [.sha256, (.url|split("/")|last)] | join("  ")' "$dir/latest.json" | (cd "$dir"; sha256sum --check)
           done
